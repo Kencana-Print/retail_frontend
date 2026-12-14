@@ -1,30 +1,31 @@
 // src/plugins/vuetify.ts
-import { createVuetify } from 'vuetify'
-import { aliases, mdi } from 'vuetify/iconsets/mdi'
-import * as components from 'vuetify/components'
-import * as directives from 'vuetify/directives'
+import { createVuetify } from "vuetify";
+import { aliases, mdi } from "vuetify/iconsets/mdi";
+import * as components from "vuetify/components";
+import * as directives from "vuetify/directives";
 
 // Custom theme configuration
 const customTheme = {
   dark: false,
   colors: {
-    primary: '#1976D2',
-    secondary: '#424242',
-    accent: '#82B1FF',
-    error: '#FF5252',
-    info: '#2196F3',
-    success: '#4CAF50',
-    warning: '#FFC107',
-    background: '#F8F9FA',
-    surface: '#FFFFFF',
-    'surface-variant': '#F5F5F5',
-    'on-primary': '#FFFFFF',
-    'on-secondary': '#FFFFFF',
-    'on-surface': '#1A1A1A',
-    'on-surface-variant': '#5F5F5F',
-    'on-background': '#1A1A1A',
-  }
-}
+    primary: "#B71C1C",
+    "primary-dark": "#8E0000",
+    secondary: "#424242",
+    accent: "#8E0000",
+    error: "#FF5252",
+    info: "#2196F3",
+    success: "#4CAF50",
+    warning: "#FFC107",
+    background: "#F8F9FA",
+    surface: "#FFFFFF",
+    "surface-variant": "#F5F5F5",
+    "on-primary": "#FFFFFF",
+    "on-secondary": "#FFFFFF",
+    "on-surface": "#1A1A1A",
+    "on-surface-variant": "#5F5F5F",
+    "on-background": "#1A1A1A",
+  },
+};
 
 // Typography configuration
 // const typography = {
@@ -128,14 +129,14 @@ export default createVuetify({
   components,
   directives,
   icons: {
-    defaultSet: 'mdi',
+    defaultSet: "mdi",
     aliases,
     sets: {
       mdi,
     },
   },
   theme: {
-    defaultTheme: 'light',
+    defaultTheme: "light",
     themes: {
       light: customTheme,
     },
@@ -143,40 +144,40 @@ export default createVuetify({
   defaults: {
     // Global component defaults
     VBtn: {
-      style: 'text-transform: none; font-weight: 600; letter-spacing: 0.01em;',
-      rounded: 'lg'
+      style: "text-transform: none; font-weight: 600; letter-spacing: 0.01em;",
+      rounded: "lg",
     },
     VCard: {
-      rounded: 'lg',
-      elevation: 2
+      rounded: "lg",
+      elevation: 2,
     },
     VTextField: {
-      variant: 'outlined',
-      rounded: 'lg',
-      color: 'primary'
+      variant: "outlined",
+      rounded: "lg",
+      color: "primary",
     },
     VSelect: {
-      variant: 'outlined',
-      rounded: 'lg',
-      color: 'primary'
+      variant: "outlined",
+      rounded: "lg",
+      color: "primary",
     },
     VTextarea: {
-      variant: 'outlined',
-      rounded: 'lg',
-      color: 'primary'
+      variant: "outlined",
+      rounded: "lg",
+      color: "primary",
     },
     VDataTable: {
-      class: 'custom-data-table'
+      class: "custom-data-table",
     },
     VChip: {
-      rounded: 'lg'
+      rounded: "lg",
     },
     VAlert: {
-      rounded: 'lg'
-    }
+      rounded: "lg",
+    },
   },
   display: {
-    mobileBreakpoint: 'sm',
+    mobileBreakpoint: "sm",
     thresholds: {
       xs: 0,
       sm: 600,
@@ -184,5 +185,5 @@ export default createVuetify({
       lg: 1280,
       xl: 1920,
     },
-  }
-})
+  },
+});

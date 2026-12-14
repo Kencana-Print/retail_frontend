@@ -53,6 +53,7 @@ const MENU_ID = "205";
 // --- State ---
 const dataList = ref<Promo[]>([]);
 const selected = ref<Promo[]>([]);
+const search = ref("");
 const loading = ref(true);
 const dialogConfirm = reactive({ show: false, title: "", text: "", onConfirm: () => {} });
 
@@ -219,8 +220,10 @@ const onResizeEnd = () => {
 };
 
 // --- Logic Selection ---
-const handleRowClick = (_event: Event, { item }: { item: Promo }) => {
-  selected.value = [item];
+const handleRowClick = (event: Event, { item }: { item: Promo }) => {
+  if ((event.target as HTMLElement).closest(".v-selection-control, .v-btn")) return;
+  const isSame = selected.value.length === 1 && selected.value[0].nomor === item.nomor;
+  selected.value = isSame ? [] : [item];
 };
 
 // --- Methods: Data ---
@@ -304,9 +307,9 @@ const getPromoStatus = (item: Promo): "belum" | "aktif" | "expired" => {
 const getRowTextColor = (item: Promo) => {
   switch (getPromoStatus(item)) {
     case "expired":
-      return "text-red font-weight-medium";
+      return "promo-expired";
     case "belum":
-      return "text-orange-darken-2 font-weight-medium";
+      return "promo-belum";
     default:
       return "";
   }
@@ -322,7 +325,7 @@ onMounted(fetchData);
         v-if="authStore.can(MENU_ID, 'insert')"
         size="small"
         prepend-icon="mdi-plus"
-        color="primary"
+        class="btn-primary-red"
         @click="handleNew"
         >Baru</v-btn
       >
@@ -330,6 +333,7 @@ onMounted(fetchData);
         v-if="authStore.can(MENU_ID, 'edit')"
         size="small"
         prepend-icon="mdi-pencil"
+        class="btn-header-action"
         @click="handleEdit"
         :disabled="!isSingleSelected"
         >Ubah</v-btn
@@ -338,37 +342,60 @@ onMounted(fetchData);
         v-if="authStore.can(MENU_ID, 'delete')"
         size="small"
         prepend-icon="mdi-delete"
-        color="error"
+        class="btn-header-action"
         @click="handleDelete"
         :disabled="!isSingleSelected"
         >Hapus</v-btn
       >
-      <v-btn size="small" color="teal" @click="exportData" prepend-icon="mdi-file-excel"
+      <v-btn
+        size="small"
+        class="btn-header-action"
+        @click="exportData"
+        prepend-icon="mdi-file-excel"
         >Export</v-btn
       >
     </template>
 
     <div class="browse-content">
       <div class="filter-section">
+        <v-text-field
+          v-model="search"
+          prepend-inner-icon="mdi-magnify"
+          placeholder="Cari nomor, nama promo..."
+          variant="outlined"
+          density="compact"
+          hide-details
+          clearable
+          class="filter-field field-search"
+        />
+
+        <div class="d-flex align-center ga-3 text-caption ms-2">
+          <span class="d-flex align-center ga-1">
+            <span class="legend-dot legend-belum" /> Belum mulai
+          </span>
+          <span class="d-flex align-center ga-1">
+            <span class="legend-dot legend-expired" /> Expired
+          </span>
+        </div>
+
         <v-spacer />
 
         <v-btn
+          size="small"
           prepend-icon="mdi-filter-off"
-          variant="tonal"
-          color="error"
-          class="btn-detail reset-filter-btn"
+          class="btn-header-action btn-auto-width"
           @click="resetAllFilters"
         >
           Reset Filter
         </v-btn>
-
         <v-btn
-          @click="fetchData"
           icon="mdi-refresh"
           variant="text"
           size="small"
+          class="btn-refresh"
+          title="Refresh Data"
           :loading="loading"
-          class="ms-2"
+          @click="fetchData"
         />
       </div>
 
@@ -382,11 +409,12 @@ onMounted(fetchData);
           })"
           :headers="headers"
           :items="filteredList"
+          :search="search"
           :loading="loading"
           :item-class="getRowTextColor"
           item-value="nomor"
           density="compact"
-          class="desktop-table header-browse-blue"
+          class="desktop-table"
           fixed-header
           show-select
           return-object
@@ -424,7 +452,7 @@ onMounted(fetchData);
                           size="16"
                           class="ms-1"
                           @click.stop
-                          :color="isFilterActive(header.key) ? 'blue' : ''"
+                          :class="{ 'filter-active': isFilterActive(header.key) }"
                           :icon="
                             filterType(header.key) === 'custom'
                               ? 'mdi-filter-cog'
@@ -472,7 +500,7 @@ onMounted(fetchData);
           </template>
 
           <template v-for="header in headers" :key="header.key" #[`item.${header.key}`]="{ item }">
-            <td :class="getRowTextColor(item)">
+            <td :class="['tanggal1', 'tanggal2'].includes(header.key) ? getRowTextColor(item) : ''">
               <template v-if="['tanggal1', 'tanggal2'].includes(header.key)">
                 {{
                   item[header.key] ? format(parseISO(String(item[header.key])), "dd/MM/yyyy") : ""
@@ -550,12 +578,71 @@ onMounted(fetchData);
 
 .filter-section {
   flex-shrink: 0;
-  padding: 8px;
   display: flex;
   align-items: center;
-  gap: 12px;
-  background-color: rgb(var(--v-theme-surface));
-  border-bottom: 1px solid rgba(var(--v-theme-on-surface), 0.12);
+  flex-wrap: nowrap;
+  gap: 6px !important;
+  padding: 6px 12px !important;
+  min-height: 40px !important;
+  background-color: rgba(183, 28, 28, 0.03) !important;
+  border-bottom: 1px solid rgba(183, 28, 28, 0.15) !important;
+  overflow-x: auto;
+}
+
+.filter-section :deep(.field-search) {
+  width: 260px !important;
+  min-width: 200px !important;
+  flex: 0 1 260px !important;
+}
+
+.filter-section :deep(.filter-field .v-input__control),
+.filter-section :deep(.filter-field .v-field) {
+  width: 100% !important;
+  min-width: 100% !important;
+}
+
+.filter-section :deep(.btn-auto-width) {
+  width: auto !important;
+  min-width: auto !important;
+  height: 28px !important;
+  padding: 0 10px !important;
+  flex: 0 0 auto !important;
+}
+
+.filter-field :deep(.v-field) {
+  --v-field-border-radius: 8px;
+  font-size: 11px !important;
+  border-radius: 8px !important;
+  background-color: rgba(183, 28, 28, 0.03) !important;
+  box-shadow: none !important;
+}
+.filter-field :deep(.v-field__outline) {
+  color: #b71c1c;
+  --v-field-border-opacity: 0.28;
+}
+.filter-field :deep(.v-field--focused .v-field__outline) {
+  --v-field-border-opacity: 1;
+}
+.filter-field :deep(input) {
+  font-size: 11px !important;
+}
+
+.btn-refresh {
+  color: #b71c1c !important;
+}
+
+/* Legend status promo */
+.legend-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  display: inline-block;
+}
+.legend-belum {
+  background: #b26a00;
+}
+.legend-expired {
+  background: #757575;
 }
 
 .table-container {
@@ -583,16 +670,36 @@ onMounted(fetchData);
   min-width: 100%;
 }
 
-/* Header Resize */
-.resizable-header {
-  position: relative;
-  background-color: #e3f2fd !important;
-  color: #0d47a1 !important;
+.desktop-table :deep(thead tr th) {
+  background-color: #b71c1c !important;
+  color: #ffffff !important;
   font-weight: 700 !important;
   text-transform: uppercase;
   font-size: 11px !important;
   height: 40px !important;
-  border-bottom: 2px solid #1976d2 !important;
+  white-space: nowrap;
+  border-bottom: 2px solid #8e0000 !important;
+}
+.desktop-table :deep(thead tr th .v-icon) {
+  color: #ffffff !important;
+}
+.desktop-table :deep(thead tr th .v-icon.filter-active) {
+  color: #ffd54f !important;
+}
+
+/* Status promo */
+.desktop-table :deep(.promo-expired) {
+  color: #757575 !important;
+  font-weight: 500;
+}
+.desktop-table :deep(.promo-belum) {
+  color: #b26a00 !important;
+  font-weight: 500;
+}
+
+/* Header Resize */
+.resizable-header {
+  position: relative;
   padding: 0 8px !important;
   user-select: none;
   overflow: hidden;
@@ -621,7 +728,7 @@ onMounted(fetchData);
 
 .resizer:hover,
 .resizable-header:hover .resizer {
-  border-right: 2px solid #1565c0;
+  border-right: 2px solid #ffffff;
 }
 
 .filter-menu {
@@ -629,56 +736,24 @@ onMounted(fetchData);
   overflow-y: auto;
 }
 
-/* 1. Efek Hover pada Baris */
+/* Hover & seleksi baris */
 :deep(.v-data-table__tr):hover {
-  background-color: #f5f5f5 !important;
-  /* Abu-abu sangat muda saat di-hover */
+  background-color: rgba(183, 28, 28, 0.07) !important;
   cursor: pointer;
-  /* Ubah kursor jadi telunjuk */
 }
 
-:deep(tr.row-selected td) {
-  background-color: #bbdefb !important;
-  color: #0d47a1 !important;
-  font-weight: 600 !important;
-  /* hapus border-left */
-}
-
-:deep(tr.row-selected:hover td) {
-  background-color: #90caf9 !important;
-}
-
-/* Matikan semua bawaan Vuetify selected agar tidak double */
+/* Matikan bawaan Vuetify selected agar tidak double */
 :deep(.v-data-table__tr--selected td) {
   background-color: unset !important;
 }
 
 :deep(tr.row-selected td) {
-  background-color: #bbdefb !important;
-  color: #0d47a1 !important;
+  background-color: rgba(183, 28, 28, 0.14) !important;
+  color: #8e0000 !important;
   font-weight: 600 !important;
 }
 
 :deep(tr.row-selected:hover td) {
-  background-color: #90caf9 !important;
-}
-
-/* --- TOMBOL RESET FILTER --- */
-.reset-filter-btn {
-  height: 40px !important;
-  min-width: 120px !important;
-  padding: 0 16px !important;
-  font-size: 0.875rem !important;
-  text-transform: none !important;
-  letter-spacing: normal !important;
-  font-weight: 500 !important;
-  border-radius: 4px !important;
-
-  color: #d32f2f !important;
-  background-color: rgba(211, 47, 47, 0.15) !important;
-}
-
-.reset-filter-btn:hover {
-  background-color: rgba(211, 47, 47, 0.25) !important;
+  background-color: rgba(183, 28, 28, 0.2) !important;
 }
 </style>

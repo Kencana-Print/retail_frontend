@@ -709,7 +709,7 @@ const startPolling = () => {
     if (document.hidden) return; // skip kalau tab tidak aktif, sama seperti HomeView
     fetchSummary(true);
     fetchTargetAchievement(true);
-  }, 30000);
+  }, 120000);
 };
 
 onMounted(() => {

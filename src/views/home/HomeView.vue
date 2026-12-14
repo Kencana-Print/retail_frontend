@@ -2735,7 +2735,7 @@ const startPolling = () => {
 
     // B. Polling HANYA untuk Konten Tab yang sedang aktif dibuka user
     loadTabData(activeTab.value, true);
-  }, 30000);
+  }, 180000);
 };
 
 // --- LAZY LOADING TAB STATE ---

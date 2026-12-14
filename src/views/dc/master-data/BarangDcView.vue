@@ -718,7 +718,7 @@ watch(
           density="compact"
           hide-details
           variant="outlined"
-          class="periode-field"
+          class="filter-field field-date"
         />
         <span class="filter-sep">s/d</span>
         <v-text-field
@@ -727,7 +727,7 @@ watch(
           density="compact"
           hide-details
           variant="outlined"
-          class="periode-field"
+          class="filter-field field-date"
         />
 
         <v-checkbox
@@ -736,7 +736,6 @@ watch(
           color="primary"
           hide-details
           density="compact"
-          class="ms-4"
         />
         <v-checkbox
           v-model="filters.hppNol"
@@ -744,22 +743,22 @@ watch(
           color="primary"
           hide-details
           density="compact"
-          class="ms-2"
         />
+
         <v-text-field
           v-model="filters.search"
-          label="Cari Kode atau Nama Barang..."
+          placeholder="Cari kode atau nama barang..."
           density="compact"
           hide-details
           variant="outlined"
-          class="search-field"
+          class="filter-field field-search"
           prepend-inner-icon="mdi-magnify"
           clearable
         />
 
         <v-spacer />
 
-        <div class="d-flex align-center ga-2 text-caption me-4">
+        <div class="d-flex align-center ga-2 text-caption">
           <div><v-icon color="red" icon="mdi-square-rounded" size="small"></v-icon> Pasif</div>
           <div>
             <v-icon color="blue" icon="mdi-square-rounded" size="small"></v-icon> Tidak Ada Stok
@@ -767,13 +766,12 @@ watch(
         </div>
 
         <v-btn
+          size="small"
           prepend-icon="mdi-filter-off"
-          variant="tonal"
-          color="error"
-          class="btn-detail reset-filter-btn"
+          class="btn-header-action btn-auto-width"
           @click="resetAllFilters"
         >
-          Reset Filter
+          Reset
         </v-btn>
 
         <v-btn
@@ -781,7 +779,7 @@ watch(
           variant="text"
           size="small"
           :loading="loading"
-          class="btn-refresh ms-2"
+          class="btn-refresh"
           @click="fetchMasterData"
         />
       </div>
@@ -1034,76 +1032,77 @@ watch(
 /* ══════════ FILTER ══════════ */
 .filter-section {
   flex-shrink: 0;
-  padding: 8px 10px;
   display: flex;
   align-items: center;
-  gap: 8px;
-  background-color: rgba(183, 28, 28, 0.03);
-  border-bottom: 2px solid rgba(183, 28, 28, 0.15);
+  flex-wrap: nowrap;
+  gap: 6px !important;
+  padding: 6px 12px !important;
+  min-height: 40px !important;
+  background-color: rgba(183, 28, 28, 0.03) !important;
+  border-bottom: 1px solid rgba(183, 28, 28, 0.15) !important;
+  overflow-x: auto;
 }
 
 .filter-label,
 .filter-sep {
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 600;
-  color: #b71c1c;
-}
-.filter-sep {
-  font-size: 11px;
+  color: rgba(var(--v-theme-on-surface), 0.72);
+  white-space: nowrap;
 }
 
-.filter-section .periode-field {
-  flex: none;
-  width: 150px;
-}
-.filter-section .search-field {
-  flex: none;
-  width: 300px;
-  margin-left: 16px;
+.filter-section :deep(.field-date) {
+  width: 132px !important;
+  min-width: 132px !important;
+  flex: 0 0 132px !important;
 }
 
-.filter-section .periode-field :deep(.v-field),
-.filter-section .search-field :deep(.v-field) {
-  width: 100%;
-  font-size: 11px;
+.filter-section :deep(.field-search) {
+  width: 260px !important;
+  min-width: 200px !important;
+  flex: 0 1 260px !important;
+}
+
+/* Inner control & field harus memenuhi lebar root agar tidak ada gap kosong */
+.filter-section :deep(.filter-field .v-input__control),
+.filter-section :deep(.filter-field .v-field) {
+  width: 100% !important;
+  min-width: 100% !important;
+}
+
+/* Tombol bertulisan: lepas dari aturan global 28px persegi (.filter-section .v-btn) */
+.filter-section :deep(.btn-auto-width) {
+  width: auto !important;
+  min-width: auto !important;
+  height: 28px !important;
+  padding: 0 10px !important;
+  flex: 0 0 auto !important;
+}
+
+.filter-field :deep(.v-field) {
+  --v-field-border-radius: 8px;
+  font-size: 11px !important;
   border-radius: 8px !important;
   background-color: rgba(183, 28, 28, 0.03) !important;
-  border: 1px solid rgba(183, 28, 28, 0.25) !important;
   box-shadow: none !important;
 }
-.filter-section .periode-field :deep(.v-field__outline),
-.filter-section .search-field :deep(.v-field__outline) {
-  display: none !important;
+.filter-field :deep(.v-field__outline) {
+  color: #b71c1c;
+  --v-field-border-opacity: 0.28;
 }
-.filter-section .periode-field :deep(.v-field--focused),
-.filter-section .search-field :deep(.v-field--focused) {
-  border-color: #b71c1c !important;
-  background-color: rgba(183, 28, 28, 0.07) !important;
+.filter-field :deep(.v-field--focused .v-field__outline) {
+  --v-field-border-opacity: 1;
 }
-.filter-section .search-field :deep(.v-field__prepend-inner .v-icon) {
+.filter-field :deep(input) {
+  font-size: 11px !important;
+}
+.filter-section :deep(.field-search .v-field__prepend-inner .v-icon) {
   color: #b71c1c !important;
   opacity: 0.8 !important;
 }
 
 .btn-refresh {
   color: #b71c1c !important;
-}
-
-.reset-filter-btn {
-  height: 40px !important;
-  min-width: 120px !important;
-  padding: 0 16px !important;
-  font-size: 0.875rem !important;
-  text-transform: none !important;
-  letter-spacing: normal !important;
-  font-weight: 500 !important;
-  border-radius: 4px !important;
-
-  color: #d32f2f !important;
-  background-color: rgba(211, 47, 47, 0.15) !important;
-}
-.reset-filter-btn:hover {
-  background-color: rgba(211, 47, 47, 0.25) !important;
 }
 
 /* ══════════ TABEL ══════════ */

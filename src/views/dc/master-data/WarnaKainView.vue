@@ -25,6 +25,7 @@ const selected = ref<WarnaKain[]>([]);
 const dialogConfirm = ref(false);
 const itemToDelete = ref<WarnaKain | null>(null);
 const isFormModalVisible = ref(false);
+const search = ref("");
 
 const isSingleSelected = computed(() => selected.value.length === 1);
 const selectedRow = computed(() => (isSingleSelected.value ? selected.value[0] : null));
@@ -88,6 +89,12 @@ const exportData = () => {
   XLSX.writeFile(workbook, "Export_Warna_Kain.xlsx");
 };
 
+const handleRowClick = (event: Event, { item }: { item: WarnaKain }) => {
+  const target = event.target as HTMLElement | null;
+  if (target?.closest(".v-selection-control, .v-btn")) return;
+  selected.value = selected.value.some((s) => s.Kode === item.Kode) ? [] : [item];
+};
+
 onMounted(fetchData);
 </script>
 
@@ -98,7 +105,7 @@ onMounted(fetchData);
         v-if="authStore.can(MENU_ID, 'insert')"
         size="small"
         prepend-icon="mdi-plus"
-        color="primary"
+        class="btn-primary-red"
         @click="handleNew"
         >Baru</v-btn
       >
@@ -106,32 +113,50 @@ onMounted(fetchData);
         v-if="authStore.can(MENU_ID, 'delete')"
         size="small"
         prepend-icon="mdi-delete"
-        color="error"
+        class="btn-header-action"
         @click="handleDelete"
         :disabled="!isSingleSelected"
         >Hapus</v-btn
       >
-      <v-btn size="small" color="teal" @click="exportData" prepend-icon="mdi-file-excel"
+      <v-btn
+        size="small"
+        class="btn-header-action"
+        @click="exportData"
+        prepend-icon="mdi-file-excel"
         >Export</v-btn
       >
     </template>
 
     <div class="browse-content">
+      <div class="filter-section">
+        <v-text-field
+          v-model="search"
+          class="search-field"
+          placeholder="Cari kode atau warna..."
+          prepend-inner-icon="mdi-magnify"
+          density="compact"
+          variant="outlined"
+          hide-details
+          clearable
+        />
+      </div>
       <div class="table-container">
-        <v-data-table
+        <AppDataTable
           v-model="selected"
           :headers="headers"
           :items="dataList"
           :loading="loading"
+          :search="search"
           item-value="Kode"
           density="compact"
-          class="desktop-table header-browse-blue"
+          class="desktop-table"
           fixed-header
           show-select
           return-object
           single-select
-        >
-        </v-data-table>
+          hover
+          @click:row="handleRowClick"
+        />
       </div>
     </div>
 
@@ -163,3 +188,68 @@ onMounted(fetchData);
     </v-dialog>
   </PageLayout>
 </template>
+
+<style scoped>
+/* Layout full height: tabel menggulir sendiri, footer pagination selalu terlihat */
+.browse-content {
+  height: calc(100vh - 64px - 32px);
+  overflow: hidden;
+}
+
+.table-container {
+  overflow: hidden;
+}
+
+.desktop-table {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+.desktop-table :deep(.v-table__wrapper) {
+  flex-grow: 1;
+  height: 100% !important;
+}
+
+.search-field {
+  flex: none;
+  width: 280px;
+}
+.search-field :deep(.v-field) {
+  border-radius: 8px !important;
+  background-color: rgba(183, 28, 28, 0.03) !important;
+  box-shadow: none !important;
+}
+.search-field :deep(.v-field__outline) {
+  color: #b71c1c;
+  --v-field-border-opacity: 0.3;
+}
+.search-field :deep(.v-field--focused .v-field__outline) {
+  --v-field-border-opacity: 1;
+}
+
+.desktop-table :deep(thead tr th) {
+  background-color: #b71c1c !important;
+  color: #ffffff !important;
+  font-weight: 700 !important;
+  text-transform: uppercase;
+  font-size: 11px !important;
+  height: 40px !important;
+  border-bottom: 2px solid #8e0000 !important;
+  white-space: nowrap;
+}
+.desktop-table :deep(thead .v-selection-control .v-icon),
+.desktop-table :deep(thead .v-icon) {
+  color: #ffffff !important;
+  opacity: 1;
+}
+.desktop-table :deep(tbody tr) {
+  cursor: pointer;
+}
+.desktop-table :deep(tbody tr:nth-child(even)) {
+  background-color: rgba(183, 28, 28, 0.025);
+}
+.desktop-table :deep(tbody tr:hover) {
+  background-color: rgba(183, 28, 28, 0.07) !important;
+}
+</style>

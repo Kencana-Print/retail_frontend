@@ -317,6 +317,18 @@ const openUpdateModal = async (item: MasterItem | null) => {
   }
 };
 
+const formatThousand = (val: number | null | undefined): string =>
+  val ? new Intl.NumberFormat("id-ID").format(val) : "0";
+
+const parseThousand = (val: string | null): number => {
+  const digits = (val ?? "").replace(/\D/g, "");
+  return digits ? Number(digits) : 0;
+};
+
+const onlyDigits = (e: KeyboardEvent) => {
+  if (!/^\d$/.test(e.key)) e.preventDefault();
+};
+
 const calculateHpp = (variant: VariantItem) => {
   const percentage =
     itemToUpdate.value?.kategori === "Rezso"
@@ -440,10 +452,8 @@ onMounted(async () => {
     <template #header-actions>
       <v-btn
         size="small"
-        color="teal"
-        variant="flat"
         prepend-icon="mdi-file-excel"
-        class="me-2"
+        class="btn-header-action"
         @click="handleExport"
         :loading="isExporting"
       >
@@ -452,8 +462,8 @@ onMounted(async () => {
       <v-btn
         v-if="authStore.can(MENU_ID, 'edit')"
         size="small"
-        color="primary"
         prepend-icon="mdi-cash-edit"
+        class="btn-primary-red"
         @click="openUpdateModal(selectedRow)"
         :disabled="!isSingleSelected"
       >
@@ -466,23 +476,17 @@ onMounted(async () => {
         <v-text-field
           v-model="search"
           prepend-inner-icon="mdi-magnify"
-          placeholder="Cari Kode atau Nama..."
+          placeholder="Cari kode atau nama..."
           variant="outlined"
           density="compact"
           hide-details
           clearable
-          style="min-width: 250px; flex-grow: 1"
+          class="filter-field field-search"
         />
 
-        <v-divider vertical class="mx-2 hidden-sm-and-down" />
+        <v-divider vertical class="mx-1 hidden-sm-and-down" />
 
-        <v-radio-group
-          v-model="filters.kategori"
-          inline
-          hide-details
-          density="compact"
-          class="me-2"
-        >
+        <v-radio-group v-model="filters.kategori" inline hide-details density="compact">
           <v-radio label="All" value="All"></v-radio>
           <v-radio label="Kaosan" value="Kaosan"></v-radio>
           <v-radio label="Rezso" value="Rezso"></v-radio>
@@ -490,25 +494,23 @@ onMounted(async () => {
 
         <v-checkbox v-model="filters.hargaKosong" label="Harga 0" hide-details density="compact" />
 
+        <v-spacer />
+
         <v-btn
-          class="reset-filter-btn ms-4"
-          color="error"
-          variant="tonal"
-          icon
-          rounded="sm"
+          size="small"
+          prepend-icon="mdi-filter-off"
+          class="btn-header-action btn-auto-width"
           @click="resetAllFilters"
-          title="Reset Filter"
         >
-          <v-icon size="20">mdi-filter-off</v-icon>
+          Reset
         </v-btn>
         <v-btn
-          @click="fetchMasterData"
           icon="mdi-refresh"
           variant="text"
           size="small"
-          class="ms-1"
-          color="primary"
+          class="btn-refresh"
           title="Refresh Data"
+          @click="fetchMasterData"
         />
       </div>
 
@@ -520,7 +522,7 @@ onMounted(async () => {
           :items="filteredList"
           :loading="loading"
           item-value="kode"
-          class="desktop-table header-browse-blue"
+          class="desktop-table"
           density="compact"
           fixed-header
           show-select
@@ -561,7 +563,7 @@ onMounted(async () => {
                           size="16"
                           class="ms-1"
                           @click.stop
-                          :color="isFilterActive(header.key!) ? 'blue' : undefined"
+                          :class="{ 'filter-active': isFilterActive(header.key!) }"
                           :icon="
                             filterType(header.key!) === 'custom'
                               ? 'mdi-filter-cog'
@@ -650,7 +652,7 @@ onMounted(async () => {
 
     <v-dialog v-model="isUpdateModalVisible" max-width="1000px" persistent scrollable>
       <v-card>
-        <v-toolbar color="primary" density="compact">
+        <v-toolbar color="primary" density="compact" class="dlg-toolbar">
           <v-toolbar-title>Update Harga: {{ itemToUpdate?.nama }}</v-toolbar-title>
           <v-spacer />
           <v-btn icon="mdi-close" @click="isUpdateModalVisible = false" />
@@ -659,28 +661,36 @@ onMounted(async () => {
           <v-data-table
             :headers="updateModalHeaders"
             :items="variantsToUpdate"
-            class="desktop-table header-browse-blue"
+            class="desktop-table"
             :items-per-page="-1"
           >
             <template #[`item.hpp`]="{ item }">
               <v-text-field
-                v-model.number="item.hpp"
-                type="number"
+                :model-value="formatThousand(item.hpp)"
+                type="text"
+                inputmode="numeric"
                 variant="underlined"
                 density="compact"
                 hide-details
                 class="text-end"
+                @keypress="onlyDigits"
+                @update:model-value="item.hpp = parseThousand($event)"
               />
             </template>
             <template #[`item.harga`]="{ item }">
               <v-text-field
-                v-model.number="item.harga"
-                type="number"
+                :model-value="formatThousand(item.harga)"
+                type="text"
+                inputmode="numeric"
                 variant="underlined"
                 density="compact"
                 hide-details
                 class="text-end"
-                @update:model-value="calculateHpp(item)"
+                @keypress="onlyDigits"
+                @update:model-value="
+                  item.harga = parseThousand($event);
+                  calculateHpp(item);
+                "
               />
             </template>
             <template #bottom></template>
@@ -756,12 +766,63 @@ onMounted(async () => {
 
 .filter-section {
   flex-shrink: 0;
-  padding: 8px;
   display: flex;
   align-items: center;
-  gap: 12px;
-  background-color: rgb(var(--v-theme-surface));
-  border-bottom: 1px solid rgba(var(--v-theme-on-surface), 0.12);
+  flex-wrap: nowrap;
+  gap: 6px !important;
+  padding: 6px 12px !important;
+  min-height: 40px !important;
+  background-color: rgba(183, 28, 28, 0.03) !important;
+  border-bottom: 1px solid rgba(183, 28, 28, 0.15) !important;
+  overflow-x: auto;
+}
+
+.filter-section :deep(.field-search) {
+  width: 260px !important;
+  min-width: 200px !important;
+  flex: 0 1 260px !important;
+}
+
+/* Inner control & field harus memenuhi lebar root agar tidak ada gap kosong */
+.filter-section :deep(.filter-field .v-input__control),
+.filter-section :deep(.filter-field .v-field) {
+  width: 100% !important;
+  min-width: 100% !important;
+}
+
+/* Tombol bertulisan: lepas dari aturan global 28px persegi (.filter-section .v-btn) */
+.filter-section :deep(.btn-auto-width) {
+  width: auto !important;
+  min-width: auto !important;
+  height: 28px !important;
+  padding: 0 10px !important;
+  flex: 0 0 auto !important;
+}
+
+.filter-field :deep(.v-field) {
+  --v-field-border-radius: 8px;
+  font-size: 11px !important;
+  border-radius: 8px !important;
+  background-color: rgba(183, 28, 28, 0.03) !important;
+  box-shadow: none !important;
+}
+.filter-field :deep(.v-field__outline) {
+  color: #b71c1c;
+  --v-field-border-opacity: 0.28;
+}
+.filter-field :deep(.v-field--focused .v-field__outline) {
+  --v-field-border-opacity: 1;
+}
+.filter-field :deep(input) {
+  font-size: 11px !important;
+}
+
+.btn-refresh {
+  color: #b71c1c !important;
+}
+
+.dlg-toolbar {
+  background: linear-gradient(135deg, #b71c1c, #8e0000) !important;
 }
 
 .table-container {
@@ -789,16 +850,29 @@ onMounted(async () => {
   overflow-y: auto;
 }
 
-/* Header Resize */
-.resizable-header {
-  position: relative;
-  background-color: #e3f2fd !important;
-  color: #0d47a1 !important;
+.desktop-table :deep(thead tr th) {
+  background-color: #b71c1c !important;
+  color: #ffffff !important;
   font-weight: 700 !important;
   text-transform: uppercase;
   font-size: 11px !important;
   height: 40px !important;
-  border-bottom: 2px solid #1976d2 !important;
+  white-space: nowrap;
+  border-bottom: 2px solid #8e0000 !important;
+}
+.desktop-table :deep(thead tr th .v-icon) {
+  color: #ffffff !important;
+}
+.desktop-table :deep(thead tr th .v-icon.filter-active) {
+  color: #ffd54f !important;
+}
+.desktop-table :deep(tbody tr:hover) {
+  background-color: rgba(183, 28, 28, 0.07) !important;
+}
+
+/* Header Resize */
+.resizable-header {
+  position: relative;
   padding: 0 8px !important;
   user-select: none;
   overflow: hidden;
@@ -827,7 +901,7 @@ onMounted(async () => {
 
 .resizer:hover,
 .resizable-header:hover .resizer {
-  border-right: 2px solid #1565c0;
+  border-right: 2px solid #ffffff;
 }
 
 /* Detail Sticky */
@@ -850,13 +924,15 @@ onMounted(async () => {
   border: 1px solid rgba(var(--v-theme-on-surface), 0.12);
   border-radius: 4px;
   overflow: hidden;
+  border-left: 3px solid #b71c1c;
 }
 
 .detail-table :deep(thead tr th) {
-  background-color: rgba(var(--v-theme-on-surface), 0.04) !important;
-  color: rgb(var(--v-theme-on-surface)) !important;
+  background-color: #b71c1c !important;
+  color: #ffffff !important;
   font-size: 11px !important;
   height: 32px !important;
+  border-bottom: 2px solid #8e0000 !important;
 }
 
 .state-container {
@@ -869,16 +945,5 @@ onMounted(async () => {
 .filter-menu {
   max-height: 300px;
   overflow-y: auto;
-}
-
-.reset-filter-btn {
-  width: 40px;
-  height: 40px;
-  border-radius: 6px !important;
-  background-color: rgba(211, 47, 47, 0.15) !important;
-}
-
-.reset-filter-btn:hover {
-  background-color: rgba(211, 47, 47, 0.25) !important;
 }
 </style>

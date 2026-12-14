@@ -784,11 +784,12 @@ onMounted(() => {
   prayerInterval = window.setInterval(determineNextPrayer, 60000);
 
   fetchNotifications();
-  // Cek notifikasi setiap 60 detik (agar tidak membebani server)
+  // Cek notifikasi & agenda tiap 5 menit, dan lewati bila tab tidak aktif
   refreshInterval = window.setInterval(() => {
+    if (document.hidden) return;
     fetchNotifications();
     fetchAgendaGlobal();
-  }, 60000);
+  }, 300000);
 
   window.addEventListener("keydown", updateLockStatus as EventListener);
   window.addEventListener("keyup", updateLockStatus as EventListener);

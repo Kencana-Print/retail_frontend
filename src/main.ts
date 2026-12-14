@@ -37,8 +37,10 @@ const vuetify = createVuetify({
     themes: {
       light: {
         colors: {
-          primary: "#1976D2",
+          primary: "#B71C1C",
+          "primary-dark": "#8E0000",
           secondary: "#424242",
+          accent: "#8E0000",
           background: "#f5f7fa",
           surface: "#ffffff",
         },
