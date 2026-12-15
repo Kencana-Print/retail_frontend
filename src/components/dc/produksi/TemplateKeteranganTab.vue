@@ -666,6 +666,8 @@ onMounted(() => {
 
 <style scoped>
 .tpl-container {
+  height: 100%;
+  overflow-y: auto;
   font-size: 11px;
 }
 .section-title {

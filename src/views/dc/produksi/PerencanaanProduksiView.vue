@@ -68,6 +68,11 @@ const openSpkInfoDialog = () => {
   flex: 1 1 0;
   min-height: 0;
   margin-top: 16px;
-  overflow-y: auto;
+  overflow: hidden;
+}
+
+.ppic-window :deep(.v-window__container),
+.ppic-window :deep(.v-window-item) {
+  height: 100%;
 }
 </style>

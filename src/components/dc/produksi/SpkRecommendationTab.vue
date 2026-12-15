@@ -1437,7 +1437,7 @@ defineExpose({
 
 <style scoped>
 .spk-rec-container {
-  height: calc(100vh - 120px);
+  height: 100%;
   min-height: 0;
 }
 
