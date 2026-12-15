@@ -108,16 +108,13 @@ const fetchData = async (isLoadMore = false) => {
 
 const fetchOverbookedCount = async () => {
   try {
-    const res = await api.get<RealStockItem[]>("/dashboard/real-stock", {
+    const res = await api.get<{ count: number }>("/dashboard/real-stock", {
       params: {
         cabang: filters.cabang,
-        limit: 9999, // ambil semua tapi tanpa detail berat
-        page: 1,
-        countOnly: true, // flag ke backend untuk query ringan
+        countOnly: true,
       },
     });
-    const count = res.data.filter((i) => i.stok_real < 0).length;
-    emit("update:overbookedCount", count);
+    emit("update:overbookedCount", res.data.count);
   } catch {
     // silent fail
   }

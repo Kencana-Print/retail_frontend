@@ -151,6 +151,8 @@ interface PiutangBreakdown {
 interface StockCabang {
   kode_cabang: string;
   nama_cabang: string;
+  stokRak: number;
+  stokDipesan: number;
   totalStock: number;
 }
 
@@ -531,7 +533,7 @@ const isLoadingSalesTarget = ref(true);
 const branchPerformances = ref<BranchPerformance[]>([]);
 const isLoadingPerformance = ref(false);
 const isLoadingStagnantStock = ref(true);
-const stockBreakdown = ref<{ kode_cabang: string; nama_cabang: string; totalStock: number }[]>([]);
+const stockBreakdown = ref<StockCabang[]>([]);
 const isLoadingStock = ref(true);
 const isLoadingStockBreakdown = ref(true);
 const promoText = ref("");
@@ -1844,6 +1846,8 @@ const fetchStockBreakdown = async () => {
     stockBreakdown.value = response.data.map((r) => ({
       kode_cabang: r.kode_cabang,
       nama_cabang: r.nama_cabang,
+      stokRak: Number(r.stokRak || 0),
+      stokDipesan: Number(r.stokDipesan || 0),
       totalStock: Number(r.totalStock || 0),
     }));
   } catch (err) {
@@ -3210,9 +3214,19 @@ onUnmounted(() => {
                         <v-list-item-title class="text-caption">{{
                           item.nama_cabang || item.kode_cabang
                         }}</v-list-item-title>
+                        <v-list-item-subtitle
+                          v-if="item.stokDipesan > 0"
+                          class="text-caption"
+                          style="font-size: 0.65rem !important"
+                        >
+                          Dipesan {{ item.stokDipesan.toLocaleString("id-ID") }}
+                          <span :class="item.totalStock < 0 ? 'text-error' : 'text-grey'">
+                            (tersedia {{ item.totalStock.toLocaleString("id-ID") }})
+                          </span>
+                        </v-list-item-subtitle>
                         <template #append
                           ><span class="text-caption font-weight-bold">{{
-                            item.totalStock.toLocaleString("id-ID")
+                            item.stokRak.toLocaleString("id-ID")
                           }}</span></template
                         >
                       </v-list-item>

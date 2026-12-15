@@ -32,3 +32,6 @@ coverage
 *.tsbuildinfo
 
 DESIGN.md
+dist.tar.gz
+
+*.tar.gz
