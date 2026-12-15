@@ -30,24 +30,44 @@ const openSpkInfoDialog = () => {
       </v-btn>
     </template>
 
-    <v-tabs v-model="activeTab" color="primary" density="compact">
-      <v-tab value="priority">Prioritas Produksi</v-tab>
-      <v-tab value="recommendation">Rekomendasi SPK</v-tab>
-      <v-tab value="template">Template Keterangan SPK</v-tab>
-    </v-tabs>
+    <div class="ppic-page">
+      <v-tabs v-model="activeTab" color="primary" density="compact" class="ppic-tabs">
+        <v-tab value="priority">Prioritas Produksi</v-tab>
+        <v-tab value="recommendation">Rekomendasi SPK</v-tab>
+        <v-tab value="template">Template Keterangan SPK</v-tab>
+      </v-tabs>
 
-    <v-window v-model="activeTab" class="mt-4">
-      <v-window-item value="priority">
-        <PriorityProductionTab />
-      </v-window-item>
+      <v-window v-model="activeTab" class="ppic-window">
+        <v-window-item value="priority">
+          <PriorityProductionTab />
+        </v-window-item>
 
-      <v-window-item value="recommendation">
-        <SpkRecommendationTab ref="spkTabRef" />
-      </v-window-item>
+        <v-window-item value="recommendation">
+          <SpkRecommendationTab ref="spkTabRef" />
+        </v-window-item>
 
-      <v-window-item value="template">
-        <TemplateKeteranganTab />
-      </v-window-item>
-    </v-window>
+        <v-window-item value="template">
+          <TemplateKeteranganTab />
+        </v-window-item>
+      </v-window>
+    </div>
   </PageLayout>
 </template>
+
+<style scoped>
+.ppic-page {
+  display: flex;
+  flex-direction: column;
+}
+
+.ppic-tabs {
+  flex: 0 0 auto;
+}
+
+.ppic-window {
+  flex: 1 1 0;
+  min-height: 0;
+  margin-top: 16px;
+  overflow-y: auto;
+}
+</style>
