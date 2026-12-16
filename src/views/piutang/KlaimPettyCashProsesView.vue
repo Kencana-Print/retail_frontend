@@ -107,6 +107,11 @@ const handleApprove = () => {
   dialogConfirm.show = true;
 };
 
+const closePrintDialog = () => {
+  dialogPrint.show = false;
+  router.push("/piutang/klaim-petty-cash");
+};
+
 const executePrint = (nomor: string) => {
   dialogPrint.show = false;
   const routeData = router.resolve({ name: "KlaimPettyCashPrint", params: { nomor } });
@@ -353,7 +358,7 @@ onMounted(() => {
           >Klaim telah disetujui.<br /><br />Cetak tanda bukti batch sekarang?</v-card-text
         >
         <v-card-actions class="pa-3">
-          <v-btn variant="text" @click="router.push('/piutang/klaim-petty-cash')">Tutup</v-btn>
+          <v-btn variant="text" @click="closePrintDialog">Tutup</v-btn>
           <v-spacer />
           <v-btn
             color="primary"
@@ -411,8 +416,10 @@ onMounted(() => {
 
 <style scoped>
 .form-container {
+  width: 100%;
   max-width: 1200px;
   margin: 0 auto;
+  overflow-y: auto;
 }
 .nota-img {
   width: 140px;
