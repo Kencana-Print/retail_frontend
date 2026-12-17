@@ -60,6 +60,35 @@
 
   <body>
     <div id="app"></div>
+    <script>
+      window.addEventListener(
+        "error",
+        function (e) {
+          var t = e.target;
+          if (!t || (t.tagName !== "SCRIPT" && t.tagName !== "LINK")) return;
+          var src = t.src || t.href || "";
+          if (src.indexOf("/assets/") === -1) return;
+          var last = Number(sessionStorage.getItem("chunk-reloaded-at") || 0);
+          if (Date.now() - last < 30000) return;
+          sessionStorage.setItem("chunk-reloaded-at", String(Date.now()));
+          var regs = navigator.serviceWorker
+            ? navigator.serviceWorker.getRegistrations()
+            : Promise.resolve([]);
+          regs
+            .then(function (rs) {
+              return Promise.all(
+                rs.map(function (r) {
+                  return r.unregister();
+                }),
+              );
+            })
+            .then(function () {
+              location.reload();
+            });
+        },
+        true,
+      );
+    </script>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

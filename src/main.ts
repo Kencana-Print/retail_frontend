@@ -118,4 +118,12 @@ if (GA_HOSTS.includes(window.location.hostname)) {
   trackRouter(router);
 }
 
+window.addEventListener("vite:preloadError", (event) => {
+  const last = Number(sessionStorage.getItem("chunk-reloaded-at") || 0);
+  if (Date.now() - last < 30000) return;
+  event.preventDefault();
+  sessionStorage.setItem("chunk-reloaded-at", String(Date.now()));
+  window.location.reload();
+});
+
 app.mount("#app");
