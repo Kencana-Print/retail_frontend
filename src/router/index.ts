@@ -3212,8 +3212,8 @@ router.afterEach((to, from, failure) => {
     tabsStore.dropViewNavigation();
     return;
   }
+  tabsStore.afterFormLeave(from, to, (id) => useUiStore().isTabDirty(id));
   tabsStore.syncFromRoute(router.currentRoute.value);
-  tabsStore.closeFormAfterLeave(from, to, (id) => useUiStore().isTabDirty(id));
 });
 
 // [TAMBAHKAN DI SINI] --- AUTO RELOAD ON CHUNK ERROR ---

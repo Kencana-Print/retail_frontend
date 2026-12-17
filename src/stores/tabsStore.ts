@@ -3,7 +3,7 @@ import { ref, shallowRef, watch } from "vue";
 import type { RouteLocationNormalized, RouteLocationNormalizedLoaded } from "vue-router";
 import { useAuthStore } from "@/stores/authStore"; // sesuaikan path
 
-export const MAX_TABS = 10;
+export const MAX_TABS = 20;
 
 interface TabMeta {
   title?: string;
@@ -86,6 +86,10 @@ export const useTabsStore = defineStore("tabs", () => {
   const limitHits = ref(0);
   let seq = 0;
 
+  // Tab browse yang datanya mungkin sudah usang (ada form yang baru ditutup/disimpan).
+  // Dibuka lagi -> pane dibuat ulang supaya view memuat data baru.
+  const staleIds = new Set<string>();
+
   const canOpen = (to: RouteLike & RouteForId): boolean =>
     !isTabbableRoute(to) ||
     tabs.value.some((t) => t.id === tabIdOf(to)) ||
@@ -99,7 +103,11 @@ export const useTabsStore = defineStore("tabs", () => {
     const id = tabIdOf(route);
     const title = buildTitle(route);
     if (tabs.value.some((t) => t.id === id)) {
-      tabs.value = tabs.value.map((t) => (t.id === id ? { ...t, title, route } : t));
+      const refresh = staleIds.delete(id);
+      if (refresh) seq += 1;
+      tabs.value = tabs.value.map((t) =>
+        t.id === id ? { ...t, title, route, key: refresh ? seq : t.key } : t
+      );
     } else {
       seq += 1;
       tabs.value = [...tabs.value, { id, key: seq, title, route }];
@@ -115,10 +123,22 @@ export const useTabsStore = defineStore("tabs", () => {
     return next ? next.route.fullPath : null;
   };
 
-  // murni hapus dari daftar. Navigasi pindah tab = tanggung jawab pemanggil
   const closeTab = (id: string): void => {
     tabs.value = tabs.value.filter((t) => t.id !== id);
+    staleIds.delete(id);
     if (activeId.value === id) activeId.value = null;
+  };
+
+  // Tutup semua tab kecuali yang sedang dibuka (tanpa navigasi)
+  const closeOthers = (): void => {
+    tabs.value = tabs.value.filter((t) => t.id === activeId.value);
+    staleIds.clear();
+  };
+
+  const markBrowseStale = (): void => {
+    tabs.value.forEach((t) => {
+      if (!isFormRoute(t.route)) staleIds.add(t.id);
+    });
   };
 
   // Navigasi yang dipicu dari dalam view (push/replace/back lewat router milik pane)
@@ -130,9 +150,12 @@ export const useTabsStore = defineStore("tabs", () => {
     viewNavFrom = null;
   };
 
-  // Form ditutup (simpan / batal / kembali ke browse) -> tab form ikut hilang.
-  // Tab yang masih kotor tidak ditutup supaya data tidak hilang diam-diam.
-  const closeFormAfterLeave = (
+  // Form ditinggalkan lewat navigasi view (simpan / batal / kembali):
+  // 1. tab browse ditandai usang, jadi dimuat ulang saat dibuka (view di-KeepAlive, tidak fetch ulang sendiri)
+  // 2. kalau tujuannya bukan form, tab form ikut hilang. Tab yang masih kotor tidak ditutup
+  //    supaya data tidak hilang diam-diam.
+  // Harus dipanggil SEBELUM syncFromRoute agar penanda usang terbaca saat tab tujuan diaktifkan.
+  const afterFormLeave = (
     from: RouteLocationNormalized,
     to: RouteLocationNormalized,
     isDirty: (id: string) => boolean
@@ -141,7 +164,9 @@ export const useTabsStore = defineStore("tabs", () => {
     viewNavFrom = null;
     const fromId = tabIdOf(from);
     if (initiator === null || initiator !== fromId || fromId === tabIdOf(to)) return;
-    if (!isFormRoute(from) || isFormRoute(to)) return;
+    if (!isFormRoute(from)) return;
+    markBrowseStale();
+    if (isFormRoute(to)) return;
     // tunggu 1 tick: view biasanya memanggil markAsSaved() tepat setelah push
     setTimeout(() => {
       if (activeId.value === fromId || isDirty(fromId)) return;
@@ -151,6 +176,7 @@ export const useTabsStore = defineStore("tabs", () => {
 
   const reset = (): void => {
     tabs.value = [];
+    staleIds.clear();
     activeId.value = null;
   };
 
@@ -170,9 +196,10 @@ export const useTabsStore = defineStore("tabs", () => {
     syncFromRoute,
     neighborTarget,
     closeTab,
+    closeOthers,
     reset,
     noteViewNavigation,
     dropViewNavigation,
-    closeFormAfterLeave,
+    afterFormLeave,
   };
 });

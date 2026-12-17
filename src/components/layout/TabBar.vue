@@ -1,39 +1,17 @@
 <script setup lang="ts">
-import { ref, type Component } from "vue";
+import { computed, ref } from "vue";
 import { isNavigationFailure, NavigationFailureType, useRouter } from "vue-router";
 import { useDisplay } from "vuetify";
-import IconArrowBackUp from "~icons/tabler/arrow-back-up";
-import IconBuildingWarehouse from "~icons/tabler/building-warehouse";
-import IconCash from "~icons/tabler/cash";
-import IconChartBar from "~icons/tabler/chart-bar";
-import IconDatabase from "~icons/tabler/database";
-import IconFile from "~icons/tabler/file";
-import IconFileInvoice from "~icons/tabler/file-invoice";
-import IconFileText from "~icons/tabler/file-text";
-import IconPackage from "~icons/tabler/package";
 import IconPin from "~icons/tabler/pin";
 import IconPinned from "~icons/tabler/pinned";
 import IconTrash from "~icons/tabler/trash";
-import IconTruckDelivery from "~icons/tabler/truck-delivery";
 import IconX from "~icons/tabler/x";
+import { pageIconFor } from "@/config/pageIcons";
 import { useTabsStore, type TabItem } from "@/stores/tabsStore";
 import { useUiStore } from "@/stores/uiStore";
 
 const HOME_PATH = "/"; // sesuaikan: halaman tujuan kalau semua tab ditutup
 const PIN_KEY = "retail.tabbar.pinned";
-
-// urutan penting: laporan sebelum stok, dst.
-const ICON_RULES: { test: RegExp; icon: Component }[] = [
-  { test: /laporan|report/, icon: IconChartBar },
-  { test: /invoice|faktur/, icon: IconFileInvoice },
-  { test: /retur|refund/, icon: IconArrowBackUp },
-  { test: /mutasi|kirim|terima|surat-jalan/, icon: IconTruckDelivery },
-  { test: /kas|bayar|pelunasan|setoran|payment|piutang/, icon: IconCash },
-  { test: /gudang|opname/, icon: IconBuildingWarehouse },
-  { test: /stok|stock|barang|produk|product/, icon: IconPackage },
-  { test: /surat-pesanan|sales-order|(^|\/)so(\/|$)|offer|penawaran|proforma/, icon: IconFileText },
-  { test: /master|customer|supplier|user/, icon: IconDatabase },
-];
 
 const router = useRouter();
 const props = withDefaults(defineProps<{ location?: "left" | "right" }>(), { location: "left" });
@@ -58,9 +36,6 @@ const togglePin = (): void => {
   }
 };
 
-const iconFor = (path: string): Component =>
-  ICON_RULES.find((r) => r.test.test(path.toLowerCase()))?.icon ?? IconFile;
-
 const goTo = async (target: string): Promise<boolean> => {
   const failure = await router.push(target);
   return !failure || isNavigationFailure(failure, NavigationFailureType.duplicated);
@@ -79,10 +54,11 @@ const closeNow = async (tab: TabItem): Promise<void> => {
   tabsStore.closeTab(tab.id);
 };
 
-const closeAllNow = async (): Promise<void> => {
-  if (!(await goTo(HOME_PATH))) return;
-  tabsStore.reset();
-};
+// Tab yang sedang dibuka dipertahankan, jadi tidak ada navigasi
+const otherTabs = computed(() => tabsStore.tabs.filter((t) => t.id !== tabsStore.activeId));
+const closeOthersLabel = computed(() =>
+  tabsStore.activeId ? "Tutup tab lainnya" : "Tutup semua tab"
+);
 
 // konfirmasi untuk tab bertipe form
 const confirmOpen = ref(false);
@@ -110,11 +86,13 @@ const requestClose = (tab: TabItem): void => {
   }
 };
 
-const requestCloseAll = (): void => {
-  if (uiStore.hasAnyUnsavedChanges) {
-    ask("Ada tab dengan perubahan yang belum disimpan. Tutup semua tab?", closeAllNow);
+const requestCloseOthers = (): void => {
+  if (otherTabs.value.some((t) => uiStore.isTabDirty(t.id))) {
+    ask("Ada tab lain dengan perubahan yang belum disimpan. Tetap tutup?", async () =>
+      tabsStore.closeOthers()
+    );
   } else {
-    void closeAllNow();
+    tabsStore.closeOthers();
   }
 };
 </script>
@@ -147,7 +125,7 @@ const requestCloseAll = (): void => {
           :title="tab.title"
           @click="openTab(tab)"
         >
-          <span class="tabbar__icon"><component :is="iconFor(tab.route.path)" /></span>
+          <span class="tabbar__icon"><v-icon :icon="pageIconFor(tab.route.path)" size="18" /></span>
           <span v-if="uiStore.isTabDirty(tab.id)" class="tabbar__dirty" title="Belum disimpan" />
           <span class="tabbar__title">{{ tab.title }}</span>
         </button>
@@ -176,12 +154,12 @@ const requestCloseAll = (): void => {
         <button
           type="button"
           class="tabbar__main"
-          title="Tutup semua tab"
-          :disabled="tabsStore.tabs.length === 0"
-          @click="requestCloseAll"
+          :title="closeOthersLabel"
+          :disabled="otherTabs.length === 0"
+          @click="requestCloseOthers"
         >
           <span class="tabbar__icon"><IconTrash /></span>
-          <span class="tabbar__title">Tutup semua tab</span>
+          <span class="tabbar__title">{{ closeOthersLabel }}</span>
         </button>
       </div>
     </template>
