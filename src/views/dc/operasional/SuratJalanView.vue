@@ -637,6 +637,9 @@ const exportHeaderData = async () => {
   }
 };
 
+// Export detail: kolom dokumen hanya No. SJ dan No. Invoice, diulang di setiap baris barang
+const DETAIL_DOC_KEYS: readonly string[] = ["Nomor", "NoInvoice"];
+
 const exportDetailData = async () => {
   if (loading.master) {
     toast.warning("Data sedang dimuat, coba lagi sebentar.");
@@ -659,24 +662,23 @@ const exportDetailData = async () => {
       return;
     }
 
-    // Total Qty per dokumen tidak ikut: baris barang sudah membawa Jumlah
-    const headerDefs = activeHeaderCols().filter((d) => d.col.key !== "TotalQty");
+    // No. Invoice ikut aturan halaman (hanya KDC & KPR) lewat activeHeaderCols
+    const headerDefs = activeHeaderCols().filter((d) => DETAIL_DOC_KEYS.includes(d.col.key));
 
-    // Kolom dokumen hanya ditulis di baris pertama tiap dokumen
+    // groupIds hanya untuk pewarnaan per dokumen; isi kolom diulang di setiap baris
     let prevNomor = "";
     let groupNo = -1;
     const groupIds: number[] = [];
 
     const rows = lines.map((l) => {
-      const isFirst = l.Nomor !== prevNomor;
-      if (isFirst) {
+      if (l.Nomor !== prevNomor) {
         groupNo += 1;
         prevNomor = l.Nomor;
       }
       groupIds.push(groupNo);
 
       const row: Record<string, CellValue> = {};
-      for (const def of headerDefs) row[def.col.key] = isFirst ? def.value(l) : "";
+      for (const def of headerDefs) row[def.col.key] = def.value(l);
 
       row.Kode = txt(l.Kode);
       row.NamaBarang = txt(l.NamaBarang);
@@ -686,7 +688,7 @@ const exportDetailData = async () => {
     });
 
     const columns: ExportColumn[] = [
-      ...headerDefs.map((d) => d.col),
+      ...headerDefs.map((d) => (d.col.key === "Nomor" ? { ...d.col, header: "No. SJ" } : d.col)),
       { header: "Kode Barang", key: "Kode", width: 16 },
       { header: "Nama Barang", key: "NamaBarang", width: 40 },
       { header: "Ukuran", key: "Ukuran", width: 10, align: "center" },
