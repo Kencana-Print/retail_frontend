@@ -2,7 +2,6 @@ import { createRouter, createWebHistory, type RouteLocationNormalized } from "vu
 import { useAuthStore } from "@/stores/authStore";
 import api from "@/services/api";
 import { useTabsStore } from "@/stores/tabsStore";
-import { useUiStore } from "@/stores/uiStore";
 
 // --- CORE & AUTH ---
 const LoginView = () => import("../views/user/LoginView.vue");
@@ -3217,7 +3216,7 @@ router.afterEach((to, from, failure) => {
     tabsStore.dropViewNavigation();
     return;
   }
-  tabsStore.afterFormLeave(from, to, (id) => useUiStore().isTabDirty(id));
+  tabsStore.afterFormLeave(from, to);
   tabsStore.syncFromRoute(router.currentRoute.value);
 });
 

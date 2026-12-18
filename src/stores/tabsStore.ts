@@ -155,11 +155,7 @@ export const useTabsStore = defineStore("tabs", () => {
   // 2. kalau tujuannya bukan form, tab form ikut hilang. Tab yang masih kotor tidak ditutup
   //    supaya data tidak hilang diam-diam.
   // Harus dipanggil SEBELUM syncFromRoute agar penanda usang terbaca saat tab tujuan diaktifkan.
-  const afterFormLeave = (
-    from: RouteLocationNormalized,
-    to: RouteLocationNormalized,
-    isDirty: (id: string) => boolean
-  ): void => {
+  const afterFormLeave = (from: RouteLocationNormalized, to: RouteLocationNormalized): void => {
     const initiator = viewNavFrom;
     viewNavFrom = null;
     const fromId = tabIdOf(from);
@@ -169,7 +165,7 @@ export const useTabsStore = defineStore("tabs", () => {
     if (isFormRoute(to)) return;
     // tunggu 1 tick: view biasanya memanggil markAsSaved() tepat setelah push
     setTimeout(() => {
-      if (activeId.value === fromId || isDirty(fromId)) return;
+      if (activeId.value === fromId) return;
       closeTab(fromId);
     }, 0);
   };

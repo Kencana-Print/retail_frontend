@@ -10,7 +10,6 @@ import JenisKainSearchModal from "@/components/lookup/JenisKainSearchModal.vue";
 import WarnaKainSearchModal from "@/components/lookup/WarnaKainSearchModal.vue";
 import { useToast } from "vue-toastification";
 import { useAuthStore } from "@/stores/authStore";
-import { useUiStore } from "@/stores/uiStore";
 import { useUnsavedChanges } from "@/composables/useUnsavedChanges";
 import { useRouter, useRoute } from "vue-router";
 import { format } from "date-fns";
@@ -24,8 +23,7 @@ const toast = useToast();
 const authStore = useAuthStore();
 const router = useRouter();
 const route = useRoute();
-const uiStore = useUiStore();
-const { markAsSaved } = useUnsavedChanges();
+const { markAsSaved, markAsDirty } = useUnsavedChanges();
 const MENU_ID = "38";
 
 // --- Interfaces ---
@@ -1202,6 +1200,7 @@ const loadOfferData = async (nomor: string) => {
 
     toast.success(`Data untuk ${nomor} berhasil dimuat.`);
 
+    await nextTick();
     markAsSaved();
   } catch (error) {
     toast.error("Gagal memuat data pengajuan untuk diedit.");
@@ -1231,6 +1230,7 @@ const closeConfirmDialog = () => {
 };
 
 const closeForm = () => {
+  markAsSaved(); // user sudah konfirmasi membuang perubahan, jadi tab boleh ikut tertutup
   router.push("/transaksi/penjualan/pengajuan/pengajuan-harga");
 };
 
@@ -2110,18 +2110,16 @@ watch(
 watch(
   [header, sizeItems, additionalCostItems, footer, bordirItems, dtfItems],
   () => {
-    if (isSaving.value) return;
+    if (isSaving.value || isLoadingData.value) return;
 
     const hasHeader = header.value.customerKode !== "" || header.value.jenisKaos !== "";
-
     const hasItems = sizeItems.value.some((i) => (i.qty || 0) > 0);
-
     const hasAdditional = additionalCostItems.value.length > 0;
 
     if (hasHeader || hasItems || hasAdditional) {
-      uiStore.setUnsavedChanges(true);
+      markAsDirty();
     } else {
-      uiStore.setUnsavedChanges(false);
+      markAsSaved();
     }
   },
   { deep: true }
