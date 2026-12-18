@@ -112,6 +112,7 @@ interface PlanningGroup {
   JumlahItem: number;
   JumlahBerjalan: number;
   JumlahPerluReschedule: number;
+  JumlahSelesai: number;
   TotalPesan: number;
   TotalRencana: number;
   TotalQtyJadiAwal: number;
@@ -210,6 +211,7 @@ const planningHeaders: DataTableHeader[] = [
   { title: "Jml Item", key: "JumlahItem", align: "center", width: 80 },
   { title: "Berjalan", key: "JumlahBerjalan", align: "center", width: 85 },
   { title: "Perlu Resch.", key: "JumlahPerluReschedule", align: "center", width: 95 },
+  { title: "Selesai", key: "JumlahSelesai", align: "center", width: 80 },
   { title: "Total Pesan", key: "TotalPesan", align: "end", width: 95 },
   { title: "Target Minggu", key: "TotalRencana", align: "end", width: 105 },
   { title: "Jadi Awal", key: "TotalQtyJadiAwal", align: "end", width: 90 },
@@ -613,6 +615,10 @@ onMounted(fetchData);
           class="periode-field"
         />
 
+        <span v-if="isMonPlanning" class="text-caption text-grey font-italic">
+          Periode memfilter SO Selesai (aktif tetap tampil)
+        </span>
+
         <v-spacer />
 
         <div class="d-flex align-center ga-4 text-caption me-2">
@@ -722,6 +728,11 @@ onMounted(fetchData);
             <template #[`item.JumlahPerluReschedule`]="{ item }">
               <span :class="item.JumlahPerluReschedule > 0 ? 'text-red font-weight-bold' : ''">
                 {{ fmtQty(item.JumlahPerluReschedule) }}
+              </span>
+            </template>
+            <template #[`item.JumlahSelesai`]="{ item }">
+              <span :class="item.JumlahSelesai > 0 ? 'text-green font-weight-bold' : ''">
+                {{ fmtQty(item.JumlahSelesai) }}
               </span>
             </template>
             <template #[`item.TotalPesan`]="{ item }">{{ fmtQty(item.TotalPesan) }}</template>
