@@ -118,7 +118,6 @@ const dpData = ref({
 
 const isSaving = ref(false);
 const isRekeningSearchVisible = ref(false);
-const isNominalFocused = ref(false);
 const isPrintPreviewVisible = ref(false);
 const isPrinting = ref(false);
 const printHeaderData = ref<PrintHeader | null>(null);
@@ -196,14 +195,38 @@ const save = async () => {
   }
 };
 
-const onNominalFocus = () => {
-  isNominalFocused.value = true;
-  if (dpData.value.nominal === 0) dpData.value.nominal = null;
+const nominalDisplay = computed(() =>
+  dpData.value.nominal ? dpData.value.nominal.toLocaleString("id-ID") : ""
+);
+
+const moveCursorToEnd = (el: HTMLInputElement | null) => {
+  if (!el) return;
+  nextTick(() => {
+    const len = el.value.length;
+    el.setSelectionRange(len, len);
+  });
+};
+
+const onNominalInput = (val: string) => {
+  const digits = String(val).replace(/\D/g, "");
+  dpData.value.nominal = digits ? Number(digits) : 0;
+
+  const inputEl = document.getElementById("edtNominalDp") as HTMLInputElement | null;
+  moveCursorToEnd(inputEl);
+};
+
+const onNominalFocus = (e: FocusEvent) => {
+  moveCursorToEnd(e.target as HTMLInputElement);
 };
 
 const onNominalBlur = () => {
-  isNominalFocused.value = false;
   if (!dpData.value.nominal) dpData.value.nominal = 0;
+};
+
+const fillKekuranganDp = () => {
+  if (kekuranganDp.value > 0) {
+    dpData.value.nominal = kekuranganDp.value;
+  }
 };
 
 const handlePrint = () => {
@@ -276,14 +299,16 @@ const onRekeningSelected = (rekening: Rekening) => {
             />
 
             <v-text-field
+              id="edtNominalDp"
               label="Nominal"
-              :model-value="isNominalFocused ? dpData.nominal : formatRupiah(dpData.nominal || 0)"
-              @update:model-value="
-                dpData.nominal = Number(String($event).replace(/[^0-9]/g, '')) || 0
-              "
+              :model-value="nominalDisplay"
+              @update:model-value="onNominalInput"
               @focus="onNominalFocus"
               @blur="onNominalBlur"
               type="text"
+              inputmode="numeric"
+              placeholder="0"
+              prefix="Rp"
               variant="outlined"
               density="compact"
               hide-details
@@ -310,11 +335,24 @@ const onRekeningSelected = (rekening: Rekening) => {
                 <strong>{{ formatRupiah(existingDp) }}</strong>
               </div>
               <div class="dp-summary__divider" />
-              <div class="dp-summary__row dp-summary__row--total">
+              <div class="dp-summary__row dp-summary__row--total align-center">
                 <span>Kekurangan:</span>
-                <strong :class="kekuranganDp > 0 ? 'text-error' : 'text-success'">
-                  {{ formatRupiah(kekuranganDp) }}
-                </strong>
+                <div class="d-flex align-center ga-2">
+                  <v-btn
+                    v-if="kekuranganDp > 0"
+                    size="x-small"
+                    variant="tonal"
+                    color="red-darken-4"
+                    class="text-none px-2"
+                    style="height: 20px; font-size: 10px"
+                    @click="fillKekuranganDp"
+                  >
+                    Pakai
+                  </v-btn>
+                  <strong :class="kekuranganDp > 0 ? 'text-error' : 'text-success'">
+                    {{ formatRupiah(kekuranganDp) }}
+                  </strong>
+                </div>
               </div>
             </div>
           </v-col>

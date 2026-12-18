@@ -1,5 +1,14 @@
 <script setup lang="ts">
-import { ref, reactive, computed, onMounted, onBeforeUnmount, watch, PropType } from "vue";
+import {
+  ref,
+  reactive,
+  computed,
+  onMounted,
+  onBeforeUnmount,
+  watch,
+  nextTick,
+  PropType,
+} from "vue";
 import { useToast } from "vue-toastification";
 import api from "@/services/api";
 import { useAuthStore } from "@/stores/authStore";
@@ -266,12 +275,9 @@ const temporaryPin = ref("");
 const isPrintOptionVisible = ref(false);
 const savedInvoiceNumber = ref("");
 const isFromSO = computed(() => !!props.invoiceHeader.nomorSo);
-const isTunaiFocused = ref(false);
-const isTransferFocused = ref(false);
 const isKasirPreviewVisible = ref(false);
 const printKasirData = ref<PrintKasirData | null>(null);
 const isPrintingKasir = ref(false);
-const isQrisFocused = ref(false);
 const rekeningSearchCaller = ref<"transfer" | "qris">("transfer");
 
 import Logo from "@/assets/logo.png";
@@ -363,6 +369,33 @@ const isPiutangOverLimit = computed(() => {
   const totalEstimation = props.customerDebt + props.totals.grandTotal;
   return totalEstimation > props.customerLimit;
 });
+
+const formatRibuan = (val: number | null | undefined) => (val ? val.toLocaleString("id-ID") : "");
+
+const moveCursorToEnd = (el: HTMLInputElement | null) => {
+  if (!el) return;
+  nextTick(() => {
+    const len = el.value.length;
+    el.setSelectionRange(len, len);
+  });
+};
+
+const onNominalFocus = (e: FocusEvent) => {
+  moveCursorToEnd(e.target as HTMLInputElement);
+};
+
+const onNominalInput = (
+  val: string,
+  inputId: string,
+  setter: (num: number) => void,
+  max?: number
+) => {
+  const digits = String(val).replace(/\D/g, "");
+  let num = digits ? Number(digits) : 0;
+  if (max !== undefined) num = Math.min(num, max);
+  setter(num);
+  moveCursorToEnd(document.getElementById(inputId) as HTMLInputElement | null);
+};
 
 // --- Methods ---
 // const printStylesKasir = `
@@ -1418,17 +1451,11 @@ watch(
                 <v-icon size="14" class="mr-1">mdi-receipt-text-outline</v-icon>
                 Ringkasan Invoice
               </div>
-              <v-alert
-                v-if="ringkasanParsial"
-                type="warning"
-                variant="tonal"
-                density="compact"
-                class="mb-3 text-caption"
-              >
-                Invoice parsial: {{ ringkasanParsial.diambil }} pcs diambil sekarang,
-                {{ ringkasanParsial.sisa }} pcs masih tersisa di SO. Invoice tidak dapat diubah atau
-                dihapus setelah disimpan. Pastikan qty sudah benar.
-              </v-alert>
+              <div v-if="ringkasanParsial" class="status-strip strip-warning mb-3">
+                Parsial: <strong>{{ ringkasanParsial.diambil }} pcs</strong> diambil,
+                <strong>{{ ringkasanParsial.sisa }} pcs</strong> sisa di SO. Tidak bisa
+                diubah/dihapus setelah disimpan.
+              </div>
               <div class="d-flex justify-space-between text-caption">
                 <span>Sub Total:</span>
                 <span>{{ formatRupiah(correctedSubTotal) }}</span>
@@ -1499,14 +1526,26 @@ watch(
                   DISKON PEMBULATAN (MAX 500)
                 </div>
                 <v-text-field
-                  v-model.number="payment.diskonPembulatan"
-                  type="number"
+                  id="edtDiskonPembulatan"
+                  :model-value="formatRibuan(payment.diskonPembulatan)"
+                  @update:model-value="
+                    (v) =>
+                      onNominalInput(
+                        v,
+                        'edtDiskonPembulatan',
+                        (n) => (payment.diskonPembulatan = n),
+                        500
+                      )
+                  "
+                  @focus="onNominalFocus"
+                  type="text"
+                  inputmode="numeric"
+                  placeholder="0"
                   variant="outlined"
                   density="compact"
                   hide-details
                   prefix="Rp"
-                  class="text-red-darken-4"
-                  @input="payment.diskonPembulatan = Math.min(payment.diskonPembulatan || 0, 500)"
+                  class="text-red-darken-4 text-end"
                 />
                 <div class="text-error" style="font-size: 9px">
                   *Gunakan jika uang customer kurang sedikit
@@ -1603,20 +1642,16 @@ watch(
               <v-window v-model="paymentTab" class="pt-2">
                 <v-window-item value="umum">
                   <v-text-field
+                    id="edtTunai"
                     label="Tunai"
-                    :model-value="
-                      isTunaiFocused
-                        ? payment.tunai === 0
-                          ? ''
-                          : payment.tunai
-                        : formatRupiah(payment.tunai)
-                    "
+                    :model-value="formatRibuan(payment.tunai)"
                     @update:model-value="
-                      payment.tunai = Number(String($event).replace(/[^0-9]/g, '')) || 0
+                      (v) => onNominalInput(v, 'edtTunai', (n) => (payment.tunai = n))
                     "
-                    @focus="isTunaiFocused = true"
-                    @blur="isTunaiFocused = false"
+                    @focus="onNominalFocus"
                     type="text"
+                    inputmode="numeric"
+                    placeholder="0"
                     variant="outlined"
                     density="compact"
                     hide-details
@@ -1638,13 +1673,25 @@ watch(
                     /></v-col>
                     <v-col cols="6">
                       <v-text-field
+                        id="edtVoucherNominal"
                         label="Nominal Voucher"
-                        v-model.number="payment.voucher.nominal"
-                        type="number"
+                        :model-value="formatRibuan(payment.voucher.nominal)"
+                        @update:model-value="
+                          (v) =>
+                            onNominalInput(
+                              v,
+                              'edtVoucherNominal',
+                              (n) => (payment.voucher.nominal = n)
+                            )
+                        "
+                        @focus="onNominalFocus"
+                        type="text"
+                        inputmode="numeric"
+                        placeholder="0"
                         variant="outlined"
-                        min="0"
                         density="compact"
                         hide-details
+                        class="text-end"
                       >
                         <template #prepend-inner>
                           <span class="input-prefix">Rp</span>
@@ -1654,23 +1701,22 @@ watch(
                   </v-row>
                   <v-divider class="my-3" />
                   <v-text-field
+                    id="edtTransferNominal"
                     label="Transfer / Card"
-                    :model-value="
-                      isTransferFocused
-                        ? payment.transfer.nominal === null
-                          ? ''
-                          : payment.transfer.nominal
-                        : formatRupiah(payment.transfer.nominal ?? 0)
-                    "
+                    :model-value="formatRibuan(payment.transfer.nominal)"
                     @update:model-value="
-                      payment.transfer.nominal =
-                        $event === '' ? null : Number(String($event).replace(/[^0-9]/g, ''))
+                      (v) =>
+                        onNominalInput(
+                          v,
+                          'edtTransferNominal',
+                          (n) => (payment.transfer.nominal = n || null)
+                        )
                     "
-                    @focus="isTransferFocused = true"
-                    @blur="isTransferFocused = false"
+                    @focus="onNominalFocus"
                     type="text"
+                    inputmode="numeric"
+                    placeholder="0"
                     variant="outlined"
-                    min="0"
                     density="compact"
                     hide-details
                     class="text-end"
@@ -1679,6 +1725,7 @@ watch(
                       <span class="input-prefix">Rp</span>
                     </template>
                   </v-text-field>
+
                   <v-text-field
                     label="Akun Bank (TF)"
                     :model-value="`${payment.transfer.akun.kode || ''} - ${
@@ -1701,20 +1748,21 @@ watch(
                   />
                   <v-divider class="my-3" />
                   <v-text-field
+                    id="edtQrisNominal"
                     label="QRIS / E-Wallet"
-                    :model-value="
-                      isQrisFocused
-                        ? payment.qris.nominal === null
-                          ? ''
-                          : payment.qris.nominal
-                        : formatRupiah(payment.qris.nominal ?? 0)
-                    "
+                    :model-value="formatRibuan(payment.qris.nominal)"
                     @update:model-value="
-                      payment.qris.nominal =
-                        $event === '' ? null : Number(String($event).replace(/[^0-9]/g, ''))
+                      (v) =>
+                        onNominalInput(
+                          v,
+                          'edtQrisNominal',
+                          (n) => (payment.qris.nominal = n || null)
+                        )
                     "
-                    @focus="isQrisFocused = true"
-                    @blur="isQrisFocused = false"
+                    @focus="onNominalFocus"
+                    type="text"
+                    inputmode="numeric"
+                    placeholder="0"
                     variant="outlined"
                     density="compact"
                     hide-details
@@ -1763,13 +1811,21 @@ watch(
                     </v-col>
                     <v-col cols="6"
                       ><v-text-field
+                        id="edtReturNominal"
                         label="Nominal Retur"
-                        v-model.number="payment.retur.nominal"
-                        type="number"
-                        min="0"
+                        :model-value="formatRibuan(payment.retur.nominal)"
+                        @update:model-value="
+                          (v) =>
+                            onNominalInput(v, 'edtReturNominal', (n) => (payment.retur.nominal = n))
+                        "
+                        @focus="onNominalFocus"
+                        type="text"
+                        inputmode="numeric"
+                        placeholder="0"
                         variant="outlined"
                         density="compact"
                         hide-details
+                        class="text-end"
                       >
                         <template #prepend-inner>
                           <span class="input-prefix">Rp</span>
@@ -2408,6 +2464,20 @@ watch(
   font-size: 11.5px;
   font-weight: 500;
   margin-top: 1px;
+}
+
+.status-strip {
+  padding: 6px 10px;
+  font-size: 11px;
+  line-height: 1.35;
+  border-radius: 4px;
+  border-left: 3px solid transparent;
+}
+
+.strip-warning {
+  background-color: #fff8e1;
+  border-color: #ef6c00;
+  color: #e65100;
 }
 
 /* ══════════════ SECTION LABELS ══════════════ */

@@ -4,6 +4,7 @@ import api from "@/services/api";
 import PageLayout from "@/components/PageLayout.vue";
 import TransactionSearchModal from "@/components/lookup/TransactionSearchModal.vue";
 import SoSearchModal from "@/components/lookup/SoSearchModal.vue";
+import AuthWaitingDialog from "@/components/AuthWaitingDialog.vue";
 import { useToast } from "vue-toastification";
 import { useAuthStore } from "@/stores/authStore";
 import { useRouter, useRoute } from "vue-router";
@@ -20,32 +21,32 @@ const { startGlobalPolling } = useAuthPolling();
 const MENU_ID = "55";
 const API_BASE_PATH = "/refund-form";
 
-// --- Interfaces (Disesuaikan dari Delphi CDS) ---
+// --- Interfaces ---
 interface RefundDetail {
   id: number;
-  nomor: string; // rfd_notrs
+  nomor: string;
   tanggal: string;
-  kdcus: string; // rfd_cus_kode
-  customer: string; // cus_nama
-  nominal: number; // rfd_nominal (Saldo)
-  refund: number; // rfd_refund (Jumlah refund)
+  kdcus: string;
+  customer: string;
+  nominal: number;
+  refund: number;
   apv: boolean;
-  ket: string; // rfd_ket
-  iddrec: string; // rfd_iddrec
-  bank: string; // rfd_bank
-  norek: string; // rfd_norek
-  atasnama: string; // rfd_atasnama
+  ket: string;
+  iddrec: string;
+  bank: string;
+  norek: string;
+  atasnama: string;
 }
 
 interface RefundHeader {
-  nomor: string; // rf_nomor
-  tanggal: string; // rf_tanggal
-  userCreate: string; // user_create
-  userApv: string; // rf_acc
-  isProcessed: boolean; // ckProses
-  isApproved: boolean; // ckApv
+  nomor: string;
+  tanggal: string;
+  userCreate: string;
+  userApv: string;
+  isProcessed: boolean;
+  isApproved: boolean;
   keterangan: string;
-  statusAcc: string; // rf_status_acc: LAMA | MENUNGGU | ACC | DITOLAK
+  statusAcc: string;
 }
 
 interface Transaction {
@@ -61,7 +62,6 @@ interface SoSearchResult {
   Tanggal: string;
   KdCus: string;
   Customer: string;
-  // field lain dari backend: Alamat, Kota, qtyso, qtyinv
 }
 
 interface RefundApiDetail {
@@ -71,7 +71,7 @@ interface RefundApiDetail {
   customer: string;
   nominal: number;
   refund: number;
-  apv: boolean | number | string; // Fleksibel untuk berbagai format DB
+  apv: boolean | number | string;
   ket: string;
   iddrec: string;
   bank: string;
@@ -79,7 +79,7 @@ interface RefundApiDetail {
   atasnama: string;
 }
 
-// --- State (Disesuaikan dari Form Delphi) ---
+// --- State ---
 const header = ref<RefundHeader>({
   nomor: "",
   tanggal: format(new Date(), "yyyy-MM-dd"),
@@ -93,22 +93,16 @@ const header = ref<RefundHeader>({
 
 const items = ref<RefundDetail[]>([]);
 
-// State untuk Kontrol UI
 const isTransactionSearchVisible = ref(false);
 const activeRowIndex = ref(0);
-const searchType = ref<"invoice" | "deposit">("invoice"); // F1 atau F2
+const searchType = ref<"invoice" | "deposit">("invoice");
 const isSaving = ref(false);
-import AuthWaitingDialog from "@/components/AuthWaitingDialog.vue";
-
 const isWaitingAuth = ref(false);
-
-const keBrowse = () => {
-  isWaitingAuth.value = false;
-  router.push({ name: "Refund" });
-};
 const isLoading = ref(true);
 const isDataLoading = ref(false);
 const isEditMode = ref(false);
+const isSoSearchVisible = ref(false);
+
 const dialogConfirm = reactive({
   show: false,
   title: "",
@@ -118,22 +112,34 @@ const dialogConfirm = reactive({
     dialogConfirm.show = false;
   },
 });
+
 const dialogConfirmCetak = reactive({
   show: false,
   nomor: "",
   onConfirm: () => {},
   onCancel: () => {},
 });
-const isSoSearchVisible = ref(false);
 
-// Komputasi Sisa Saldo (Analogi total refund yang diajukan)
-const totalRefund = computed(() => {
-  return items.value
-    .filter((item) => item.nomor)
-    .reduce((sum, item) => sum + (Number(item.refund) || 0), 0);
-});
+const keBrowse = () => {
+  isWaitingAuth.value = false;
+  router.push({ name: "Refund" });
+};
 
-// Komputasi Izin Aproval (Analogi zAccKor di Delphi)
+// --- Computed ---
+const validItems = computed(() => items.value.filter((item) => item.nomor));
+
+const totalSaldo = computed(() =>
+  validItems.value.reduce((sum, item) => sum + (Number(item.nominal) || 0), 0)
+);
+
+const totalRefund = computed(() =>
+  validItems.value.reduce((sum, item) => sum + (Number(item.refund) || 0), 0)
+);
+
+const totalApprovedCount = computed(
+  () => validItems.value.filter((item) => item.apv === true).length
+);
+
 const isApprover = computed(() => authStore.user?.canApproveRefund === true);
 
 const pageTitle = computed(() =>
@@ -142,37 +148,36 @@ const pageTitle = computed(() =>
 const canView = computed(() => authStore.can(MENU_ID, "view"));
 const canInsert = computed(() => authStore.can(MENU_ID, "insert"));
 const canEdit = computed(() => authStore.can(MENU_ID, "edit"));
-// Izin simpan bergantung pada mode dan apakah user adalah approver atau bukan
+
 const canSave = computed(() => {
   const statusAcc = header.value.statusAcc;
-  // Approver: hanya setelah ACC SPV (atau dokumen lama)
   if (isApprover.value) {
     return canEdit.value && statusAcc !== "MENUNGGU" && statusAcc !== "DITOLAK";
   }
-  // Pengaju: edit hanya bila belum diajukan ke SPV (dokumen lama) atau sudah ditolak
   if (isEditMode.value) {
     const sudahDiajukan = statusAcc === "MENUNGGU" || statusAcc === "ACC";
     return canEdit.value && !header.value.isApproved && !sudahDiajukan;
   }
   return canInsert.value;
 });
-// Izin approve hanya jika KDC DAN punya hak edit
+
 const canApprove = computed(() => isApprover.value && canEdit.value);
+const canLookup = computed(() => !isApprover.value && !header.value.isApproved && canSave.value);
 
 const tableHeaders = [
-  { title: "No. Transaksi", key: "nomor", width: "150px" },
-  { title: "Customer", key: "customer", width: "200px" },
+  { title: "No. Transaksi", key: "nomor", width: "165px" },
+  { title: "Customer", key: "customer", width: "195px" },
   { title: "Nominal Saldo", key: "nominal", align: "end", width: "120px" },
-  { title: "Refund (Rp)", key: "refund", align: "end", width: "120px" },
-  { title: "APV", key: "apv", width: "50px" },
-  { title: "Bank", key: "bank", width: "120px" },
-  { title: "No. Rekening", key: "norek", width: "120px" },
-  { title: "Atas Nama", key: "atasnama", width: "150px" },
-  { title: "Keterangan", key: "ket", width: "250px" },
-  { title: "Actions", key: "actions", sortable: false, width: "40px" },
+  { title: "Refund (Rp)", key: "refund", align: "end", width: "125px" },
+  { title: "APV", key: "apv", align: "center", width: "52px" },
+  { title: "Bank", key: "bank", width: "115px" },
+  { title: "No. Rekening", key: "norek", width: "140px" },
+  { title: "Atas Nama", key: "atasnama", width: "155px" },
+  { title: "Keterangan", key: "ket", width: "240px" },
+  { title: "", key: "actions", sortable: false, align: "center", width: "44px" },
 ] as const;
 
-// --- Methods Logic (Mencerminkan Delphi) ---
+// --- Methods ---
 const showConfirmation = (
   title: string,
   text: string,
@@ -192,7 +197,6 @@ const showConfirmation = (
   dialogConfirm.show = true;
 };
 
-// Inisialisasi/Reset Form
 const initForm = async () => {
   header.value = {
     nomor: "",
@@ -208,7 +212,6 @@ const initForm = async () => {
   addNewRow();
 };
 
-// Logika penambahan baris (Analogi initgrid dan append di CDS)
 const addNewRow = () => {
   const lastItem = items.value[items.value.length - 1];
   if (!lastItem || lastItem.nomor) {
@@ -230,8 +233,6 @@ const addNewRow = () => {
   }
 };
 
-// Logika Load Data (Analogi loaddataall)
-// 1. Logika saat data dimuat (SAMA PERSIS DELPHI loaddataall)
 const loadRefundData = async (nomor: string) => {
   isLoading.value = true;
   isDataLoading.value = true;
@@ -244,29 +245,19 @@ const loadRefundData = async (nomor: string) => {
     items.value = (dataDetails || []).map((item: RefundApiDetail) => ({
       ...item,
       id: Math.random(),
-      // Lakukan normalisasi tipe data di sini
       apv: item.apv === true || item.apv === 1 || item.apv === "Y",
     }));
 
     addNewRow();
-
     toast.success(`Data refund ${nomor} berhasil dimuat.`);
   } catch (error: unknown) {
     let msg = "Gagal memuat data.";
-
-    // 1. Cek apakah error berasal dari Axios
     if (axios.isAxiosError<{ message: string }>(error)) {
-      // Sekarang TypeScript tahu 'error' adalah AxiosError
-      // Kita juga mendefinisikan bahwa data response memiliki properti 'message'
       msg = error.response?.data?.message || error.message || msg;
-    }
-    // 2. Cek apakah error standar Javascript (misal: logic error)
-    else if (error instanceof Error) {
+    } else if (error instanceof Error) {
       msg = error.message;
     }
-
     toast.error(msg);
-    // Pastikan nama route tujuan benar (biasanya kalau gagal load data kembali ke Browse/List)
     router.push({ name: "Refund" });
   } finally {
     isLoading.value = false;
@@ -274,23 +265,33 @@ const loadRefundData = async (nomor: string) => {
   }
 };
 
-// Handler F1 (Pencarian Invoice dengan Saldo Negatif)
+const getEmptyRowIndex = () => {
+  const emptyIdx = items.value.findIndex((i) => !i.nomor);
+  if (emptyIdx !== -1) return emptyIdx;
+  addNewRow();
+  return items.value.length - 1;
+};
+
 const openSearchInvoice = (index: number) => {
-  if (header.value.isApproved || isApprover.value) return;
+  if (!canLookup.value) return;
   activeRowIndex.value = index;
   searchType.value = "invoice";
   isTransactionSearchVisible.value = true;
 };
 
-// Handler F2 (Pencarian Setoran dengan Saldo Positif/Lebih Bayar)
 const openSearchDeposit = (index: number) => {
-  if (header.value.isApproved || isApprover.value) return;
+  if (!canLookup.value) return;
   activeRowIndex.value = index;
   searchType.value = "deposit";
   isTransactionSearchVisible.value = true;
 };
 
-// Logika untuk mengisi data setelah pencarian (Analogi F1/F2 result processing)
+const openSearchSo = (index: number) => {
+  if (!canLookup.value) return;
+  activeRowIndex.value = index;
+  isSoSearchVisible.value = true;
+};
+
 const onTransactionSelected = (selectedTransaction: Transaction) => {
   isTransactionSearchVisible.value = false;
 
@@ -313,30 +314,14 @@ const onTransactionSelected = (selectedTransaction: Transaction) => {
   addNewRow();
 };
 
-// [TAMBAH] Handler F3 (Pencarian Sales Order)
-const openSearchSo = (index: number) => {
-  if (header.value.isApproved || isApprover.value) return;
-  activeRowIndex.value = index;
-  isSoSearchVisible.value = true;
-};
-
-// [TAMBAH] Logika setelah SO dipilih
 const onSoSelected = async (selectedSo: SoSearchResult) => {
   isSoSearchVisible.value = false;
-
-  // 1. Validasi awal duplikasi (Cek apakah SO ini sudah pernah dipilih sebelumnya secara global, opsional)
-  // const existingItem = items.value.find(item => item.ket && item.ket.includes(selectedSo.Nomor));
-
-  isLoading.value = true; // Tampilkan loading sebentar
+  isLoading.value = true;
 
   try {
-    // 2. Panggil API Backend yang baru dibuat
-    // Pastikan path sesuai route backend Anda
     const response = await api.get(`${API_BASE_PATH}/lookup/so-details/${selectedSo.Nomor}`);
+    const { header: soHeader, dps } = response.data;
 
-    const { header, dps } = response.data;
-
-    // Jika tidak ada DP yang bisa direfund
     if (!dps || dps.length === 0) {
       toast.warning(
         `SO ${selectedSo.Nomor} ditemukan, tetapi tidak ada DP/Uang Muka yang tersisa.`
@@ -344,29 +329,25 @@ const onSoSelected = async (selectedSo: SoSearchResult) => {
       return;
     }
 
-    // 3. Masukkan DP ke dalam Grid
-    // Kita hapus baris kosong aktif jika ada (baris tempat user menekan F3)
     const currentItem = items.value[activeRowIndex.value];
     let isFirstInsert = true;
 
     for (const dp of dps) {
-      // Data yang akan dimasukkan
       const rowData = {
-        nomor: dp.nomor, // Nomor Bukti DP (Misal: K01UM...)
+        nomor: dp.nomor,
         tanggal: dp.tanggal,
-        kdcus: header.kdcus,
-        customer: header.customer,
-        nominal: Number(dp.nominal), // Sisa saldo DP
-        refund: 0, // Default refund 0 (user isi sendiri) atau bisa disamakan dp.nominal
+        kdcus: soHeader.kdcus,
+        customer: soHeader.customer,
+        nominal: Number(dp.nominal),
+        refund: 0,
         apv: false,
-        ket: `Refund DP SO ${header.nomor} (${dp.jenis})`, // Keterangan otomatis
+        ket: `Refund DP SO ${soHeader.nomor} (${dp.jenis})`,
         iddrec: `${authStore.user?.cabang || "K01"}RF${Date.now() + Math.random()}`,
         bank: "",
         norek: "",
         atasnama: "",
       };
 
-      // Cek duplikasi per item DP agar tidak masuk 2x
       const isDpExist = items.value.find((i) => i.nomor === dp.nomor);
       if (isDpExist) {
         toast.info(`DP ${dp.nomor} sudah ada di list.`);
@@ -374,11 +355,9 @@ const onSoSelected = async (selectedSo: SoSearchResult) => {
       }
 
       if (isFirstInsert && currentItem && !currentItem.nomor) {
-        // Jika baris aktif masih kosong, pakai baris itu
-        Object.assign(currentItem, { ...rowData, id: currentItem.id }); // Pertahankan ID lama reactivity
+        Object.assign(currentItem, { ...rowData, id: currentItem.id });
         isFirstInsert = false;
       } else {
-        // Jika ada lebih dari 1 DP, atau baris aktif sudah terisi, push baris baru
         items.value.push({
           ...rowData,
           id: Date.now() + Math.random(),
@@ -386,7 +365,6 @@ const onSoSelected = async (selectedSo: SoSearchResult) => {
       }
     }
 
-    // Pastikan ada baris kosong baru di paling bawah untuk input selanjutnya
     addNewRow();
   } catch (error) {
     console.error(error);
@@ -396,28 +374,20 @@ const onSoSelected = async (selectedSo: SoSearchResult) => {
   }
 };
 
-// 2. Logika saat Centang APV diklik (SAMA PERSIS DELPHI clapvPropertiesEditValueChanged)
 const handleLineItemApproval = (item: RefundDetail) => {
   if (!isApprover.value) return;
-
-  // Jika uncheck, bersihkan semua input Finance di baris tersebut
   if (!item.apv) {
-    item.refund = 0; // Lock kembali ke 0 jika batal APV
+    item.refund = 0;
     item.bank = "";
     item.norek = "";
     item.atasnama = "";
   }
+  updateHeaderApprovalStatus();
 };
 
-// 3. Logika Update Header (SAMA PERSIS DELPHI cekapv)
 const updateHeaderApprovalStatus = () => {
   if (!isApprover.value) return;
-
-  // Cek apakah ada setidaknya satu item yang dicentang (APV = True)
-  const anyApproved = items.value.some((item) => item.apv === true);
-
-  // Update checkbox Header 'Approve'
-  header.value.isApproved = anyApproved;
+  header.value.isApproved = items.value.some((item) => item.apv === true);
 };
 
 const removeRow = (id: number) => {
@@ -427,16 +397,13 @@ const removeRow = (id: number) => {
   updateHeaderApprovalStatus();
 };
 
-// Logika Simpan (Analogi simpandata dan btnSimpanClick)
 const simpanData = () => {
   if (!canSave.value) return toast.error("Izin ditolak.");
 
-  const validItems = items.value.filter((item) => item.nomor);
-  if (validItems.length === 0) return toast.error("Minimal 1 baris terisi.");
+  if (validItems.value.length === 0) return toast.error("Minimal 1 baris terisi.");
 
   if (isApprover.value) {
-    for (const item of validItems) {
-      // Jika baris di-APV, maka nominal, bank, dan norek wajib diisi manual
+    for (const item of validItems.value) {
       if (item.apv) {
         if (item.refund <= 0) return toast.error(`Nominal refund untuk ${item.nomor} belum diisi.`);
         if (!item.bank || !item.norek)
@@ -445,12 +412,11 @@ const simpanData = () => {
     }
   }
 
-  showConfirmation("Konfirmasi Simpan", "Simpan data pengajuan?", executeSave);
+  showConfirmation("Konfirmasi Simpan", "Simpan data pengajuan refund ini?", executeSave);
 };
 
-// Metode Konfirmasi dan Pembatalan (Analogi MessageDlg)
 const requestSpvAuth = async (nomor: string, lines: RefundDetail[]) => {
-  const totalSaldo = lines.reduce((sum, i) => sum + (Number(i.nominal) || 0), 0);
+  const saldoTotal = lines.reduce((sum, i) => sum + (Number(i.nominal) || 0), 0);
   const customers = Array.from(new Set(lines.map((i) => i.customer).filter(Boolean)));
 
   const authResponse = await api.post("/auth-pin/request", {
@@ -458,15 +424,14 @@ const requestSpvAuth = async (nomor: string, lines: RefundDetail[]) => {
     jenis: "REFUND",
     keterangan: `Pengajuan Refund ${nomor}\nCustomer: ${
       customers.join(", ") || "-"
-    }\nTotal saldo: ${formatRupiah(totalSaldo)} (${lines.length} transaksi)`,
-    nominal: totalSaldo,
+    }\nTotal saldo: ${formatRupiah(saldoTotal)} (${lines.length} transaksi)`,
+    nominal: saldoTotal,
     cabang: authStore.user?.cabang,
     user: authStore.user?.kode,
     barcode: "",
     target_cabang: "",
   });
 
-  // Latar belakang: form tidak menunggu. Status sebenarnya tersimpan di dokumen refund
   isWaitingAuth.value = true;
   startGlobalPolling(
     authResponse.data.authNomor,
@@ -482,18 +447,16 @@ const requestSpvAuth = async (nomor: string, lines: RefundDetail[]) => {
 };
 
 const executeSave = async () => {
-  if (isSaving.value) return; // cegah klik ganda di dialog konfirmasi
+  if (isSaving.value) return;
   if (!canSave.value) {
     toast.error("Anda tidak memiliki izin untuk menyimpan data ini.");
     return;
   }
   isSaving.value = true;
   try {
-    const lines = items.value.filter((item) => item.nomor);
+    const lines = validItems.value;
     const detailsToSend = lines.map((item) => ({
       ...item,
-      // Jika User adalah Approver DAN item TIDAK dicentang,
-      // maka kirim refund = 0 (artinya ditolak/tidak diapprove baris ini)
       refund: isApprover.value ? (item.apv ? item.refund : 0) : item.refund,
     }));
 
@@ -504,10 +467,7 @@ const executeSave = async () => {
       isApprover: isApprover.value,
     };
 
-    const url = header.value.nomor
-      ? `${API_BASE_PATH}/${header.value.nomor}` // Edit (PUT)
-      : `${API_BASE_PATH}/`; // Baru (POST)
-
+    const url = header.value.nomor ? `${API_BASE_PATH}/${header.value.nomor}` : `${API_BASE_PATH}/`;
     const response = header.value.nomor
       ? await api.put(url, payload)
       : await api.post(url, payload);
@@ -515,11 +475,10 @@ const executeSave = async () => {
     toast.success(response.data.message);
     const savedNomor: string = response.data.nomor;
 
-    // Pengajuan baru / pengajuan ulang setelah ditolak: minta ACC SPV di latar belakang
     if (response.data.perluAcc) {
       try {
         await requestSpvAuth(savedNomor, lines);
-        return; // dialog menunggu tampil; pindah ke browse diurus dialog
+        return;
       } catch (authErr: unknown) {
         const msg = axios.isAxiosError<{ message: string }>(authErr)
           ? authErr.response?.data?.message
@@ -534,7 +493,6 @@ const executeSave = async () => {
       return;
     }
 
-    // Jalur finance: dialog cetak seperti semula
     dialogConfirmCetak.nomor = savedNomor;
     dialogConfirmCetak.onConfirm = () => {
       const routeData = router.resolve({ name: "RefundPrint", params: { nomor: savedNomor } });
@@ -576,21 +534,17 @@ const handleTutup = () => {
 };
 
 const handleNomorKeydown = (e: KeyboardEvent, index: number, item: RefundDetail) => {
-  if (item.nomor || isApprover.value || header.value.isApproved || !canSave.value) {
-    return;
-  }
+  if (item.nomor || !canLookup.value) return;
 
   switch (e.key) {
     case "F1":
       e.preventDefault();
       openSearchInvoice(index);
       break;
-
     case "F2":
       e.preventDefault();
       openSearchDeposit(index);
       break;
-
     case "F3":
       e.preventDefault();
       openSearchSo(index);
@@ -598,265 +552,388 @@ const handleNomorKeydown = (e: KeyboardEvent, index: number, item: RefundDetail)
   }
 };
 
-// // --- Watchers & Lifecycle ---
-// watch(items, updateHeaderApprovalStatus, { deep: true }); // Update header APV jika ada perubahan detail
-
 onMounted(async () => {
-  // --- PENGECEKAN AWAL OTORISASI ---
   if (!canView.value) {
     isLoading.value = false;
-    isDataLoading.value = false; // Assuming you have this ref
+    isDataLoading.value = false;
     toast.error("Anda tidak memiliki izin untuk mengakses halaman ini.");
     return;
   }
-  // ------------------------------------
 
   isLoading.value = true;
-  isDataLoading.value = true; // Assuming you have this ref
+  isDataLoading.value = true;
 
   const nomor = route.params.nomor as string;
-
   if (nomor) {
-    // Mode Edit: Panggil fungsi load data refund
     isEditMode.value = true;
     await loadRefundData(nomor);
   } else {
-    // Mode Baru: Panggil fungsi inisialisasi form
     await initForm();
     isEditMode.value = false;
   }
 
-  // Set loading flags to false AFTER data loading/initialization is complete
   isLoading.value = false;
-  isDataLoading.value = false; // Assuming you have this ref
+  isDataLoading.value = false;
 });
 </script>
 
 <template>
-  <PageLayout :title="pageTitle" desktop-mode icon="mdi-cash-refund">
+  <PageLayout
+    :title="pageTitle"
+    icon="mdi-cash-refund"
+    :menu-id="MENU_ID"
+    :loading="isLoading"
+    desktop-mode
+  >
     <template #header-actions>
       <v-btn
         v-if="canSave"
-        color="primary"
         size="small"
-        @click="simpanData"
-        :loading="isSaving"
         prepend-icon="mdi-content-save"
+        class="btn-primary-red"
+        :loading="isSaving"
+        @click="simpanData"
       >
         Simpan
       </v-btn>
-      <v-btn size="small" @click="handleBatal" prepend-icon="mdi-refresh"> Batal </v-btn>
-      <v-btn @click="handleTutup" size="small" prepend-icon="mdi-close"> Tutup </v-btn>
+      <v-btn size="small" prepend-icon="mdi-refresh" class="btn-header-action" @click="handleBatal">
+        Batal
+      </v-btn>
+      <v-btn size="small" prepend-icon="mdi-close" class="btn-header-action" @click="handleTutup">
+        Tutup
+      </v-btn>
     </template>
 
-    <div v-if="!canView && !isLoading && !isDataLoading" class="state-container pa-4 text-center">
-      <v-icon size="64" class="mb-4">mdi-lock-outline</v-icon>
-      <h3 class="text-h6">Akses Ditolak</h3>
-      <p>Anda tidak memiliki izin untuk melihat halaman ini.</p>
+    <div v-if="!canView && !isLoading && !isDataLoading" class="state-container">
+      <v-icon size="56" color="red-darken-3" class="mb-3">mdi-lock-outline</v-icon>
+      <h3 class="text-subtitle-1 font-weight-bold">Akses Ditolak</h3>
+      <p class="text-caption text-medium-emphasis">
+        Anda tidak memiliki izin untuk melihat halaman ini.
+      </p>
     </div>
 
-    <div class="form-grid-container">
+    <div v-else class="form-grid-container">
+      <!-- Kolom Kiri -->
       <div class="left-column">
-        <v-alert
-          v-if="header.statusAcc === 'MENUNGGU'"
-          type="warning"
-          variant="tonal"
-          density="compact"
-        >
-          Menunggu ACC SPV. Dokumen belum bisa diubah atau diproses finance.
-        </v-alert>
-        <v-alert
-          v-else-if="header.statusAcc === 'DITOLAK'"
-          type="error"
-          variant="tonal"
-          density="compact"
-        >
-          Ditolak SPV. Perbaiki lalu simpan untuk mengajukan ulang.
-        </v-alert>
+        <div v-if="header.statusAcc === 'MENUNGGU'" class="status-strip strip-warning">
+          Menunggu ACC SPV — belum bisa diubah atau diproses finance.
+        </div>
+        <div v-else-if="header.statusAcc === 'DITOLAK'" class="status-strip strip-error">
+          Ditolak SPV — perbaiki lalu simpan untuk mengajukan ulang.
+        </div>
+        <div v-else-if="header.statusAcc === 'ACC'" class="status-strip strip-success">
+          ACC SPV disetujui — siap diproses finance.
+        </div>
+
         <div class="desktop-form-section header-section">
+          <div class="section-title">
+            <v-icon size="14" color="red-darken-4">mdi-file-document-edit-outline</v-icon>
+            <span>Informasi Pengajuan</span>
+          </div>
+
           <v-row dense class="hide-details">
-            <v-col cols="6"
-              ><v-text-field label="Nomor" v-model="header.nomor" readonly filled density="compact"
-            /></v-col>
-            <v-col cols="6"
-              ><v-text-field
-                label="Tanggal"
+            <v-col cols="12">
+              <v-text-field
+                v-model="header.nomor"
+                label="Nomor Refund"
+                placeholder="(Otomatis saat disimpan)"
+                readonly
+                variant="outlined"
+                density="compact"
+                hide-details
+                class="form-field font-mono-input"
+              />
+            </v-col>
+            <v-col cols="12">
+              <v-text-field
                 v-model="header.tanggal"
+                label="Tanggal"
                 type="date"
                 variant="outlined"
                 density="compact"
+                hide-details
+                class="form-field"
                 :readonly="isApprover || !canSave || header.isApproved"
-            /></v-col>
-            <v-col cols="6"
-              ><v-text-field
-                label="User Pengaju"
+              />
+            </v-col>
+            <v-col cols="6">
+              <v-text-field
                 v-model="header.userCreate"
+                label="User Pengaju"
                 readonly
-                filled
+                variant="outlined"
                 density="compact"
-            /></v-col>
-            <v-col cols="6"
-              ><v-text-field
-                label="User Approval"
+                hide-details
+                class="form-field"
+              />
+            </v-col>
+            <v-col cols="6">
+              <v-text-field
                 v-model="header.userApv"
+                label="User Approval"
                 readonly
-                filled
+                variant="outlined"
                 density="compact"
-            /></v-col>
-            <v-col cols="6"
-              ><v-checkbox
-                label="Proses"
+                hide-details
+                class="form-field"
+              />
+            </v-col>
+            <v-col cols="6">
+              <v-checkbox
                 v-model="header.isProcessed"
+                label="Proses"
                 density="compact"
                 hide-details
+                color="red-darken-4"
+                class="compact-check"
                 :disabled="!isApprover"
-            /></v-col>
-            <v-col cols="6"
-              ><v-checkbox
-                label="Approve"
+              />
+            </v-col>
+            <v-col cols="6">
+              <v-checkbox
                 v-model="header.isApproved"
+                label="Approve"
                 density="compact"
                 hide-details
+                color="green-darken-3"
+                class="compact-check"
                 :disabled="!isApprover"
-            /></v-col>
-            <v-col cols="12"
-              ><v-textarea
-                label="Keterangan"
+              />
+            </v-col>
+            <v-col cols="12">
+              <v-textarea
                 v-model="header.keterangan"
+                label="Keterangan"
                 rows="3"
                 variant="outlined"
                 density="compact"
+                hide-details
+                class="form-field"
                 :readonly="isApprover"
-            /></v-col>
+              />
+            </v-col>
           </v-row>
         </div>
-        <div class="desktop-form-section">
-          <div class="text-subtitle-1 font-weight-bold text-success mb-2">Ringkasan</div>
-          <v-text-field
-            label="Total Refund Diajukan"
-            :model-value="totalRefund.toLocaleString('id-ID')"
-            readonly
-            filled
-            density="compact"
-            hide-details
-            class="text-right font-weight-bold text-h6"
-          />
+
+        <!-- Ringkasan Nominal -->
+        <div class="desktop-form-section summary-card">
+          <div class="section-title mb-2">
+            <v-icon size="14" color="red-darken-4">mdi-calculator-variant-outline</v-icon>
+            <span>Ringkasan</span>
+          </div>
+
+          <div class="summary-row">
+            <span class="summary-label">Total Baris</span>
+            <span class="summary-value tabular-num">
+              {{ validItems.length }} item
+              <span v-if="isApprover" class="text-green-darken-3">
+                ({{ totalApprovedCount }} APV)
+              </span>
+            </span>
+          </div>
+          <div class="summary-row">
+            <span class="summary-label">Total Saldo</span>
+            <span class="summary-value tabular-num">{{ formatRupiah(totalSaldo) }}</span>
+          </div>
+          <div class="summary-divider" />
+          <div class="summary-total-label">Total Refund Diajukan</div>
+          <div class="summary-total-value tabular-num">
+            {{ formatRupiah(totalRefund) }}
+          </div>
         </div>
       </div>
 
+      <!-- Kolom Kanan: Tabel Detail Transaksi -->
       <div class="right-column">
-        <div class="desktop-form-section d-flex flex-column" style="flex-grow: 1">
-          <div class="text-subtitle-1 font-weight-bold mb-2">
-            Detail Transaksi (F1=Invoice, F2=Deposit, F3=Sales Order)
-          </div>
-          <v-data-table
-            :headers="tableHeaders"
-            :items="items"
-            :loading="isLoading"
-            class="desktop-table fill-height"
-            density="compact"
-            fixed-header
-            :items-per-page="-1"
-          >
-            <template v-slot:[`item.nomor`]="{ item, index }">
-              <v-text-field
-                v-model="item.nomor"
-                variant="underlined"
-                density="compact"
-                hide-details
-                placeholder="F1 (Inv) / F2 (Dep) / F3 (SO)..."
-                @keydown="handleNomorKeydown($event, index, item)"
-                :readonly="!!item.nomor || isApprover || header.isApproved || !canSave"
-              />
-            </template>
-            <template v-slot:[`item.nominal`]="{ item }">
-              <td class="text-end">{{ (item.nominal || 0).toLocaleString("id-ID") }}</td>
-            </template>
-            <template v-slot:[`item.refund`]="{ item }">
-              <v-text-field
-                v-model.number="item.refund"
-                type="number"
-                variant="underlined"
-                density="compact"
-                hide-details
-                class="text-end"
-                placeholder="0"
-                :readonly="!isApprover || !item.apv || header.isApproved"
-                :max="item.nominal"
-                min="0"
-              />
-            </template>
-            <template v-slot:[`item.apv`]="{ item }">
-              <v-checkbox-btn
-                v-model="item.apv"
-                density="compact"
-                hide-details
-                :disabled="!isApprover || header.isApproved || !item.nomor"
-                @change="() => handleLineItemApproval(item)"
-              />
-            </template>
+        <div class="desktop-form-section table-section">
+          <div class="detail-toolbar">
+            <div class="section-title mb-0">
+              <v-icon size="14" color="red-darken-4">mdi-format-list-bulleted</v-icon>
+              <span>Detail Transaksi Refund</span>
+            </div>
 
-            <template v-slot:[`item.bank`]="{ item }">
-              <v-text-field
-                v-model="item.bank"
-                variant="underlined"
-                density="compact"
-                hide-details
-                :disabled="!isApprover || !item.apv || header.isApproved"
-              />
-            </template>
-            <template v-slot:[`item.norek`]="{ item }">
-              <v-text-field
-                v-model="item.norek"
-                variant="underlined"
-                density="compact"
-                hide-details
-                :disabled="!canApprove || !item.apv"
-              />
-            </template>
-            <template v-slot:[`item.atasnama`]="{ item }">
-              <v-text-field
-                v-model="item.atasnama"
-                variant="underlined"
-                density="compact"
-                hide-details
-                :disabled="!canApprove || !item.apv"
-              />
-            </template>
-            <template v-slot:[`item.ket`]="{ item }">
-              <v-text-field
-                v-model="item.ket"
-                variant="underlined"
-                density="compact"
-                hide-details
-                :readonly="isApprover || header.isApproved || !canSave"
-              />
-            </template>
-            <template v-slot:[`item.actions`]="{ item }">
+            <div v-if="canLookup" class="shortcut-group">
               <v-btn
-                v-if="item.nomor && !isApprover && !header.isApproved"
-                icon="mdi-delete"
                 size="x-small"
-                variant="text"
-                color="error"
-                :disabled="!canSave"
-                @click="
-                  showConfirmation('Konfirmasi', 'Hapus baris ini?', () => removeRow(item.id))
-                "
-              />
-            </template>
-            <template #bottom>
-              <v-btn
-                v-if="!isApprover && !header.isApproved"
-                size="small"
-                @click="addNewRow"
-                prepend-icon="mdi-plus"
-                :disabled="!canSave"
-                class="ma-2"
-                >Tambah Baris</v-btn
+                class="shortcut-btn"
+                prepend-icon="mdi-receipt-text-outline"
+                @click="openSearchInvoice(getEmptyRowIndex())"
               >
-            </template>
-          </v-data-table>
+                <span class="kbd">F1</span> Invoice
+              </v-btn>
+              <v-btn
+                size="x-small"
+                class="shortcut-btn"
+                prepend-icon="mdi-wallet-plus-outline"
+                @click="openSearchDeposit(getEmptyRowIndex())"
+              >
+                <span class="kbd">F2</span> Deposit
+              </v-btn>
+              <v-btn
+                size="x-small"
+                class="shortcut-btn"
+                prepend-icon="mdi-cart-outline"
+                @click="openSearchSo(getEmptyRowIndex())"
+              >
+                <span class="kbd">F3</span> Sales Order
+              </v-btn>
+            </div>
+          </div>
+
+          <div class="table-wrapper-outer">
+            <v-data-table
+              :headers="tableHeaders"
+              :items="items"
+              :loading="isLoading"
+              class="desktop-table kaosan-table"
+              density="compact"
+              fixed-header
+              :items-per-page="-1"
+              hide-default-footer
+            >
+              <template #[`item.nomor`]="{ item, index }">
+                <v-text-field
+                  v-model="item.nomor"
+                  variant="underlined"
+                  density="compact"
+                  hide-details
+                  placeholder="F1 / F2 / F3..."
+                  class="cell-input font-mono-input"
+                  :readonly="!!item.nomor || !canLookup"
+                  @keydown="handleNomorKeydown($event, index, item)"
+                />
+              </template>
+
+              <template #[`item.customer`]="{ item }">
+                <div class="text-truncate" :title="item.customer">
+                  {{ item.customer || "-" }}
+                </div>
+              </template>
+
+              <template #[`item.nominal`]="{ item }">
+                <div class="text-end tabular-num">
+                  {{ (item.nominal || 0).toLocaleString("id-ID") }}
+                </div>
+              </template>
+
+              <template #[`item.refund`]="{ item }">
+                <v-text-field
+                  v-model.number="item.refund"
+                  type="number"
+                  variant="underlined"
+                  density="compact"
+                  hide-details
+                  class="cell-input cell-input-right tabular-num"
+                  placeholder="0"
+                  :readonly="!isApprover || !item.apv || header.isApproved"
+                  :max="item.nominal"
+                  min="0"
+                />
+              </template>
+
+              <template #[`item.apv`]="{ item }">
+                <div class="d-flex justify-center">
+                  <v-checkbox-btn
+                    v-model="item.apv"
+                    density="compact"
+                    hide-details
+                    color="green-darken-3"
+                    :disabled="!isApprover || header.isApproved || !item.nomor"
+                    @change="() => handleLineItemApproval(item)"
+                  />
+                </div>
+              </template>
+
+              <template #[`item.bank`]="{ item }">
+                <v-text-field
+                  v-model="item.bank"
+                  variant="underlined"
+                  density="compact"
+                  hide-details
+                  class="cell-input"
+                  :disabled="!isApprover || !item.apv || header.isApproved"
+                />
+              </template>
+
+              <template #[`item.norek`]="{ item }">
+                <v-text-field
+                  v-model="item.norek"
+                  variant="underlined"
+                  density="compact"
+                  hide-details
+                  class="cell-input font-mono-input"
+                  :disabled="!canApprove || !item.apv"
+                />
+              </template>
+
+              <template #[`item.atasnama`]="{ item }">
+                <v-text-field
+                  v-model="item.atasnama"
+                  variant="underlined"
+                  density="compact"
+                  hide-details
+                  class="cell-input"
+                  :disabled="!canApprove || !item.apv"
+                />
+              </template>
+
+              <template #[`item.ket`]="{ item }">
+                <v-text-field
+                  v-model="item.ket"
+                  variant="underlined"
+                  density="compact"
+                  hide-details
+                  class="cell-input"
+                  :readonly="isApprover || header.isApproved || !canSave"
+                />
+              </template>
+
+              <template #[`item.actions`]="{ item }">
+                <div class="d-flex justify-center">
+                  <v-btn
+                    v-if="item.nomor && !isApprover && !header.isApproved"
+                    icon="mdi-delete-outline"
+                    size="x-small"
+                    variant="text"
+                    color="red-darken-3"
+                    title="Hapus baris"
+                    :disabled="!canSave"
+                    @click="
+                      showConfirmation('Konfirmasi Hapus', 'Hapus baris ini?', () =>
+                        removeRow(item.id)
+                      )
+                    "
+                  />
+                </div>
+              </template>
+
+              <template #bottom></template>
+            </v-data-table>
+          </div>
+
+          <div class="table-footer-bar">
+            <v-btn
+              v-if="canLookup"
+              size="small"
+              class="btn-header-action"
+              prepend-icon="mdi-plus"
+              @click="addNewRow"
+            >
+              Tambah Baris
+            </v-btn>
+            <div v-else class="text-caption text-medium-emphasis">
+              {{
+                isApprover
+                  ? "Centang kolom APV lalu lengkapi Nominal Refund, Bank, No. Rekening, dan Atas Nama."
+                  : "Mode baca saja."
+              }}
+            </div>
+
+            <div class="text-caption tabular-num">
+              Total Refund:
+              <strong class="text-red-darken-4">{{ formatRupiah(totalRefund) }}</strong>
+            </div>
+          </div>
         </div>
       </div>
     </div>
@@ -876,33 +953,62 @@ onMounted(async () => {
       @selected="onSoSelected"
     />
 
+    <!-- Dialog Konfirmasi -->
     <v-dialog v-model="dialogConfirm.show" max-width="400px" persistent>
-      <v-card>
-        <v-card-title class="text-h6 font-weight-bold">{{ dialogConfirm.title }}</v-card-title>
-        <v-card-text>{{ dialogConfirm.text }}</v-card-text>
-        <v-card-actions>
+      <v-card class="dialog-card rounded-lg overflow-hidden">
+        <div class="dialog-header">
+          <div class="d-flex align-center ga-2">
+            <v-icon size="16" color="white">mdi-alert-circle-outline</v-icon>
+            <span>{{ dialogConfirm.title }}</span>
+          </div>
+          <v-btn
+            icon="mdi-close"
+            variant="text"
+            size="small"
+            color="white"
+            @click="dialogConfirm.onCancel"
+          />
+        </div>
+        <v-card-text class="pa-4 text-body-2">{{ dialogConfirm.text }}</v-card-text>
+        <v-card-actions class="pa-3 dialog-actions">
           <v-spacer />
-          <v-btn text @click="dialogConfirm.onCancel">Batal</v-btn>
-          <v-btn color="primary" variant="tonal" @click="dialogConfirm.onConfirm">Ya</v-btn>
+          <v-btn size="small" class="btn-header-action" @click="dialogConfirm.onCancel">
+            Batal
+          </v-btn>
+          <v-btn size="small" class="btn-primary-red" @click="dialogConfirm.onConfirm">Ya</v-btn>
         </v-card-actions>
       </v-card>
     </v-dialog>
 
-    <v-dialog v-model="dialogConfirmCetak.show" max-width="400px" persistent>
-      <v-card>
-        <v-card-title class="text-h6 font-weight-bold">Berhasil Disimpan</v-card-title>
-        <v-card-text>
-          Berhasil Simpan dengan Nomor <strong>{{ dialogConfirmCetak.nomor }}</strong
+    <!-- Dialog Konfirmasi Cetak -->
+    <v-dialog v-model="dialogConfirmCetak.show" max-width="420px" persistent>
+      <v-card class="dialog-card rounded-lg overflow-hidden">
+        <div class="dialog-header dialog-header-success">
+          <div class="d-flex align-center ga-2">
+            <v-icon size="16" color="white">mdi-check-circle-outline</v-icon>
+            <span>Berhasil Disimpan</span>
+          </div>
+        </div>
+        <v-card-text class="pa-4 text-body-2">
+          Berhasil simpan dengan nomor
+          <strong class="font-mono text-red-darken-4">{{ dialogConfirmCetak.nomor }}</strong
           >.
           <br />
-          Ingin Cetak transaksi?
+          Ingin mencetak dokumen refund sekarang?
         </v-card-text>
-        <v-card-actions>
+        <v-card-actions class="pa-3 dialog-actions">
           <v-spacer />
-          <v-btn text @click="dialogConfirmCetak.onCancel">Tidak</v-btn>
-          <v-btn color="primary" variant="tonal" @click="dialogConfirmCetak.onConfirm"
-            >Ya, Cetak</v-btn
+          <v-btn size="small" class="btn-header-action" @click="dialogConfirmCetak.onCancel">
+            Tidak
+          </v-btn>
+          <v-btn
+            size="small"
+            class="btn-primary-red"
+            prepend-icon="mdi-printer"
+            @click="dialogConfirmCetak.onConfirm"
           >
+            Ya, Cetak
+          </v-btn>
         </v-card-actions>
       </v-card>
     </v-dialog>
@@ -912,26 +1018,47 @@ onMounted(async () => {
 </template>
 
 <style scoped>
-.form-grid-container {
-  display: grid;
-  grid-template-columns: 35% 1fr;
-  gap: 16px;
-  padding: 16px;
+/* ==========================================================================
+   TEMA MERAH KAOSAN (#B71C1C)
+   ========================================================================== */
+
+.form-grid-container,
+.dialog-card {
+  --v-theme-primary: 183, 28, 28;
+  --v-theme-on-primary: 255, 255, 255;
 }
 
-.left-column,
+.form-grid-container {
+  display: grid;
+  grid-template-columns: 300px minmax(0, 1fr);
+  gap: 10px;
+  padding: 10px 12px;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  background-color: rgba(183, 28, 28, 0.02);
+}
+
+.left-column {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+  overflow-y: auto;
+}
+
 .right-column {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  min-width: 0;
   min-height: 0;
 }
 
 .desktop-form-section {
-  background-color: #fff;
-  padding: 16px;
+  background-color: rgb(var(--v-theme-surface));
+  border: 1px solid rgba(183, 28, 28, 0.18);
   border-radius: 8px;
-  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.05);
+  padding: 12px;
   display: flex;
   flex-direction: column;
 }
@@ -940,29 +1067,338 @@ onMounted(async () => {
   flex-shrink: 0;
 }
 
-.fill-height {
-  flex-grow: 1;
+.table-section {
+  flex: 1 1 0;
+  min-height: 0;
+  padding: 0;
+  overflow: hidden;
 }
 
-.desktop-table {
-  flex-grow: 1;
+.section-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: #b71c1c;
+  margin-bottom: 10px;
 }
 
+.status-strip {
+  flex: 0 0 auto;
+  padding: 6px 10px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.35;
+  border-radius: 4px;
+  border-left: 3px solid transparent;
+}
+
+.strip-warning {
+  background-color: #fff8e1;
+  border-color: #ef6c00;
+  color: #e65100;
+}
+
+.strip-error {
+  background-color: #ffebee;
+  border-color: #c62828;
+  color: #b71c1c;
+}
+
+.strip-success {
+  background-color: #f1f8f1;
+  border-color: #2e7d32;
+  color: #1b5e20;
+}
+
+/* Tombol Header */
+.btn-primary-red {
+  background: linear-gradient(180deg, #b71c1c 0%, #8e0000 100%) !important;
+  color: #ffffff !important;
+  font-weight: 700 !important;
+  font-size: 11px !important;
+  text-transform: none !important;
+  letter-spacing: 0 !important;
+  border-radius: 6px !important;
+  height: 26px !important;
+  padding: 0 10px !important;
+}
+
+.btn-header-action {
+  background-color: rgba(183, 28, 28, 0.08) !important;
+  color: #b71c1c !important;
+  border: 1px solid rgba(183, 28, 28, 0.22) !important;
+  font-weight: 700 !important;
+  font-size: 11px !important;
+  text-transform: none !important;
+  letter-spacing: 0 !important;
+  border-radius: 6px !important;
+  height: 26px !important;
+  padding: 0 10px !important;
+}
+
+.btn-header-action:hover {
+  background-color: rgba(183, 28, 28, 0.14) !important;
+}
+
+/* Form Fields Kiri */
 .hide-details :deep(.v-input__details) {
   display: none;
 }
 
-.desktop-table :deep(thead tr th) {
-  background-color: #0d47a1 !important;
-  /* Biru Tua */
-  color: #ffffff !important;
-  /* Teks Putih */
-  font-weight: bold !important;
+.hide-details {
+  row-gap: 8px;
+}
+
+.form-field :deep(.v-field) {
+  --v-field-border-radius: 6px;
+  font-size: 11.5px !important;
+  border-radius: 6px !important;
+  box-shadow: none !important;
+}
+
+.form-field :deep(.v-field__outline) {
+  color: #b71c1c;
+  --v-field-border-opacity: 0.25;
+}
+
+.form-field :deep(.v-field--focused .v-field__outline) {
+  --v-field-border-opacity: 1;
+}
+
+.form-field :deep(input),
+.form-field :deep(textarea),
+.form-field :deep(.v-label) {
+  font-size: 11.5px !important;
+}
+
+.font-mono-input :deep(input) {
+  font-family: var(--font-mono) !important;
+  font-weight: 600;
+}
+
+.compact-check :deep(.v-label) {
+  font-size: 11.5px !important;
+  font-weight: 600;
+}
+
+.compact-check :deep(.v-btn) {
+  width: auto !important;
+  height: auto !important;
+  box-shadow: none !important;
+}
+
+/* Summary Card */
+.summary-card {
+  background: linear-gradient(180deg, rgba(183, 28, 28, 0.03) 0%, rgba(183, 28, 28, 0.06) 100%);
+  border: 1px solid rgba(183, 28, 28, 0.22);
+}
+
+.summary-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11.5px;
+  padding: 2px 0;
+}
+
+.summary-label {
+  color: rgba(var(--v-theme-on-surface), 0.7);
+}
+
+.summary-value {
+  font-weight: 600;
+}
+
+.summary-divider {
+  border-top: 1px dashed rgba(183, 28, 28, 0.28);
+  margin: 8px 0 6px;
+}
+
+.summary-total-label {
+  font-size: 10.5px;
+  font-weight: 700;
   text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: rgba(var(--v-theme-on-surface), 0.65);
+}
+
+.summary-total-value {
+  font-size: 20px;
+  font-weight: 800;
+  color: #b71c1c;
+  letter-spacing: -0.02em;
+  line-height: 1.25;
+  margin-top: 2px;
+}
+
+/* Detail Toolbar & Shortcut Chips */
+.detail-toolbar {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 8px 12px;
+  background-color: rgba(183, 28, 28, 0.03);
+  border-bottom: 1px solid rgba(183, 28, 28, 0.16);
+}
+
+.shortcut-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.shortcut-btn {
+  background-color: rgb(var(--v-theme-surface)) !important;
+  color: #b71c1c !important;
+  border: 1px solid rgba(183, 28, 28, 0.28) !important;
+  border-radius: 6px !important;
+  font-size: 10.5px !important;
+  font-weight: 700 !important;
+  height: 24px !important;
+  padding: 0 8px !important;
+  text-transform: none !important;
+  box-shadow: none !important;
+}
+
+.shortcut-btn:hover {
+  background-color: #ffebee !important;
+}
+
+.kbd {
+  display: inline-block;
+  padding: 0 4px;
+  margin-right: 4px;
+  border-radius: 3px;
+  background-color: rgba(183, 28, 28, 0.1);
+  color: #8e0000;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 700;
+}
+
+/* Tabel Detail */
+.table-wrapper-outer {
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.kaosan-table {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+}
+
+.kaosan-table > :deep(.v-table__wrapper) {
+  flex-grow: 1;
+  height: 100% !important;
+  overflow: auto !important;
+}
+
+.kaosan-table :deep(table) {
+  border-collapse: separate !important;
+  border-spacing: 0 !important;
+  width: max-content;
+  min-width: 100%;
+}
+
+.kaosan-table :deep(thead tr th) {
+  background-color: #b71c1c !important;
+  color: #ffffff !important;
+  font-weight: 700 !important;
+  text-transform: uppercase;
+  font-size: 10.5px !important;
+  letter-spacing: 0.03em;
+  height: 34px !important;
+  padding: 0 8px !important;
+  border-bottom: 2px solid #8e0000 !important;
+  border-right: 1px solid rgba(255, 255, 255, 0.18) !important;
+  white-space: nowrap;
+}
+
+.kaosan-table :deep(tbody tr td) {
   font-size: 11px !important;
-  height: 40px !important;
-  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
-  border-bottom: none !important;
-  /* Supaya lebih rapi */
+  height: 34px !important;
+  padding: 0 6px !important;
+  border-bottom: 1px solid rgba(var(--v-theme-on-surface), 0.08) !important;
+  border-right: 1px solid rgba(var(--v-theme-on-surface), 0.08) !important;
+  white-space: nowrap;
+}
+
+.kaosan-table :deep(tbody tr:hover td) {
+  background-color: rgba(183, 28, 28, 0.035);
+}
+
+.cell-input :deep(.v-field__input) {
+  font-size: 11px !important;
+  padding: 2px 0 !important;
+  min-height: 26px !important;
+}
+
+.cell-input-right :deep(input) {
+  text-align: right;
+  font-weight: 600;
+}
+
+.table-footer-bar {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 12px;
+  border-top: 1px solid rgba(183, 28, 28, 0.16);
+  background-color: rgba(183, 28, 28, 0.02);
+}
+
+/* Dialogs */
+.dialog-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 14px;
+  background-color: #b71c1c;
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.dialog-header-success {
+  background-color: #2e7d32;
+}
+
+.dialog-actions {
+  border-top: 1px solid rgba(var(--v-theme-on-surface), 0.12);
+  background-color: rgba(183, 28, 28, 0.03);
+}
+
+.state-container {
+  height: 100%;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  flex-direction: column;
+}
+
+@media (max-width: 960px) {
+  .form-grid-container {
+    grid-template-columns: 1fr;
+    overflow-y: auto;
+  }
+
+  .table-section {
+    min-height: 360px;
+  }
 }
 </style>
