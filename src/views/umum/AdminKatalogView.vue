@@ -1,7 +1,9 @@
 <script setup lang="ts">
-import { ref, reactive, onMounted, computed } from "vue";
+import { ref, reactive, computed, watch, onMounted, onBeforeUnmount } from "vue";
+import axios from "axios";
 import api from "@/services/api";
 import { useToast } from "vue-toastification";
+import { useUiStore } from "@/stores/uiStore";
 import PageLayout from "@/components/PageLayout.vue";
 
 interface KatalogItem {
@@ -11,6 +13,7 @@ interface KatalogItem {
   urutan: number;
   jenis_kain: string;
   lengan: string;
+  jumlah_gambar: number;
 }
 
 interface GallerySlot {
@@ -23,7 +26,26 @@ interface GalleryImage {
   img_url: string;
 }
 
+interface UploadResponse {
+  imageUrl: string;
+}
+
+interface ApiErrorBody {
+  message?: string;
+}
+
+type StatusFilter = "ALL" | "HAS" | "NONE";
+
+const MAX_SLOT = 6;
+const MAX_UPLOAD_BYTES = 2 * 1024 * 1024; // batas server (uploadMiddleware)
+const MAX_EDGE = 1600; // server tetap memotong ke 500x500, 1600px sudah lebih dari cukup
+const ACCEPT_TYPES = ["image/jpeg", "image/png", "image/webp"];
+const ACCEPT_ATTR = ACCEPT_TYPES.join(",");
+
 const toast = useToast();
+const uiStore = useUiStore();
+
+// --- STATE DAFTAR ---
 const items = ref<KatalogItem[]>([]);
 const originalUrutanMap = ref<Record<string, number>>({});
 const search = ref("");
@@ -32,17 +54,21 @@ const isSaving = ref(false);
 const isDirty = ref(false);
 const page = ref(1);
 const itemsPerPage = ref(100);
-// State Galeri
-const isGalleryModalVisible = ref(false);
-const selectedItemForGallery = ref<KatalogItem | null>(null);
-const gallerySlots = ref<GallerySlot[]>([]);
-const isUploadingGallery = ref(false);
-const isDeletingGallery = ref<number | null>(null);
-
+const statusFilter = ref<StatusFilter>("ALL");
 const selectedKategori = ref("ALL");
 const selectedLengan = ref("ALL");
-const multiFileInput = ref<HTMLInputElement | null>(null);
+
+// --- STATE GALERI ---
+const isGalleryVisible = ref(false);
+const selectedKode = ref<string | null>(null);
+const gallerySlots = ref<GallerySlot[]>([]);
+const isGalleryLoading = ref(false);
+const busySlot = ref<number | null>(null);
 const isSwapping = ref(false);
+const dragSlot = ref<number | null>(null);
+const pendingSlot = ref<number | null>(null);
+const slotFileInput = ref<HTMLInputElement | null>(null);
+const multiFileInput = ref<HTMLInputElement | null>(null);
 
 const dialogConfirmDelete = reactive({
   show: false,
@@ -50,38 +76,52 @@ const dialogConfirmDelete = reactive({
 });
 
 const headers = [
-  { title: "Gambar Utama", key: "gambar_url", width: 100, sortable: false },
-  { title: "Kode", key: "kode", width: 180 },
+  { title: "Foto", key: "gambar_url", width: 84, sortable: false },
+  { title: "Kode", key: "kode", width: 190 },
   { title: "Nama Barang", key: "nama" },
   { title: "Urutan", key: "urutan", width: 120, align: "center" as const },
-  { title: "Aksi", key: "actions", width: 150, sortable: false, align: "center" as const },
+  { title: "Aksi", key: "actions", width: 140, sortable: false, align: "center" as const },
 ];
 
+// --- HELPER ---
+const errorMessage = (e: unknown, fallback: string): string => {
+  if (axios.isAxiosError<ApiErrorBody>(e)) return e.response?.data?.message ?? fallback;
+  if (e instanceof Error) return e.message;
+  return fallback;
+};
+
+const fotoCount = (item: KatalogItem): number =>
+  Math.max(Number(item.jumlah_gambar) || 0, item.gambar_url ? 1 : 0);
+
+const isChanged = (item: KatalogItem): boolean =>
+  Number(item.urutan) !== originalUrutanMap.value[item.kode];
+
+// --- DATA TURUNAN ---
 const filteredItems = computed(() => {
   let result = items.value;
+
+  if (statusFilter.value === "HAS") result = result.filter((i) => !!i.gambar_url);
+  if (statusFilter.value === "NONE") result = result.filter((i) => !i.gambar_url);
 
   if (selectedKategori.value !== "ALL") {
     result = result.filter((i) => i.jenis_kain === selectedKategori.value);
   }
-
   if (selectedLengan.value !== "ALL") {
     result = result.filter((i) => i.lengan === selectedLengan.value);
   }
-
   if (search.value) {
     const q = search.value.toLowerCase();
     result = result.filter(
       (i) => i.kode.toLowerCase().includes(q) || i.nama.toLowerCase().includes(q)
     );
   }
-
   return result;
 });
 
-// Stats
 const totalItems = computed(() => items.value.length);
-const withImage = computed(() => items.value.filter((i) => i.gambar_url).length);
+const withImage = computed(() => items.value.filter((i) => !!i.gambar_url).length);
 const withoutImage = computed(() => items.value.filter((i) => !i.gambar_url).length);
+const changedCount = computed(() => items.value.filter(isChanged).length);
 
 const kategoriList = computed(() => {
   const set = new Set(items.value.map((i) => i.jenis_kain));
@@ -93,34 +133,64 @@ const lenganList = computed(() => {
   return ["ALL", ...Array.from(set).sort()];
 });
 
-const triggerSlotUpload = (index: number) => {
-  // Pakai window.document supaya aman dan pasti terbaca
-  const el = window.document.getElementById(`slot-file-${index}`);
-  if (el) el.click();
+const hasActiveFilter = computed(
+  () =>
+    statusFilter.value !== "ALL" ||
+    selectedKategori.value !== "ALL" ||
+    selectedLengan.value !== "ALL" ||
+    search.value !== ""
+);
+
+const selectedItem = computed(() => items.value.find((i) => i.kode === selectedKode.value) ?? null);
+
+const filledCount = computed(() => gallerySlots.value.filter((s) => !!s.url).length);
+
+// Foto utama = slot terisi dengan nomor terkecil (sama dengan aturan di server)
+const primaryIndex = computed(() => gallerySlots.value.find((s) => !!s.url)?.index ?? null);
+
+const galleryPosition = computed(() =>
+  filteredItems.value.findIndex((i) => i.kode === selectedKode.value)
+);
+
+const resetFilters = (): void => {
+  statusFilter.value = "ALL";
+  selectedKategori.value = "ALL";
+  selectedLengan.value = "ALL";
+  search.value = "";
 };
 
-const fetchKatalog = async () => {
+watch([statusFilter, selectedKategori, selectedLengan, search], () => {
+  page.value = 1;
+});
+
+// Tab tidak boleh ditutup diam-diam saat urutan belum disimpan
+watch(isDirty, (value) => uiStore.setUnsavedChanges(value));
+onBeforeUnmount(() => uiStore.setUnsavedChanges(false));
+
+// --- DAFTAR & URUTAN ---
+const fetchKatalog = async (): Promise<void> => {
   isLoading.value = true;
   try {
-    const response = await api.get("/katalog/list");
+    const response = await api.get<KatalogItem[]>("/katalog/list");
     items.value = response.data;
     originalUrutanMap.value = {};
-    response.data.forEach((item: KatalogItem) => {
+    response.data.forEach((item) => {
       originalUrutanMap.value[item.kode] = item.urutan;
     });
     isDirty.value = false;
-  } catch {
-    toast.error("Gagal memuat daftar katalog.");
+  } catch (e) {
+    toast.error(errorMessage(e, "Gagal memuat daftar katalog."));
   } finally {
     isLoading.value = false;
   }
 };
 
-const saveUrutan = async () => {
-  const changedItems = items.value.filter((item) => {
-    return Number(item.urutan) !== originalUrutanMap.value[item.kode];
-  });
+const onUrutanChange = (): void => {
+  isDirty.value = items.value.some(isChanged);
+};
 
+const saveUrutan = async (): Promise<void> => {
+  const changedItems = items.value.filter(isChanged);
   if (changedItems.length === 0) {
     toast.info("Tidak ada perubahan urutan yang perlu disimpan.");
     isDirty.value = false;
@@ -131,360 +201,446 @@ const saveUrutan = async () => {
   try {
     const payload = changedItems.map((item) => ({
       kode: item.kode,
-      urutan: Number(item.urutan) || 9999,
+      urutan: Math.max(1, Math.floor(Number(item.urutan))) || 9999,
     }));
     await api.put("/katalog/update-urutan", { urutanList: payload });
-    toast.success("Urutan berhasil diperbarui!");
+    toast.success(`${payload.length} urutan berhasil disimpan.`);
     isDirty.value = false;
-    fetchKatalog();
-  } catch {
-    toast.error("Gagal menyimpan urutan.");
+    await fetchKatalog();
+  } catch (e) {
+    toast.error(errorMessage(e, "Gagal menyimpan urutan."));
   } finally {
     isSaving.value = false;
   }
 };
 
-// --- LOGIKA GALERI ---
-const openGalleryManager = async (item: KatalogItem) => {
-  selectedItemForGallery.value = item;
-  gallerySlots.value = Array.from({ length: 6 }, (_, i) => ({ index: i + 1, url: null }));
-
-  try {
-    const res = await api.get(`/katalog/gallery/${item.kode}`);
-    res.data.forEach((img: GalleryImage) => {
-      const slot = gallerySlots.value.find((s: GallerySlot) => s.index === img.img_index);
-
-      if (slot) {
-        slot.url = img.img_url;
-      }
-    });
-  } catch {
-    console.error("Gagal load galeri");
-  }
-  isGalleryModalVisible.value = true;
+// --- GALERI ---
+// Samakan kolom foto & jumlah di tabel dengan isi slot, tanpa memuat ulang 800 baris.
+const syncItemFromSlots = (): void => {
+  const item = selectedItem.value;
+  if (!item) return;
+  const filled = gallerySlots.value.filter((s) => !!s.url);
+  item.gambar_url = filled.length > 0 ? filled[0].url : null;
+  item.jumlah_gambar = filled.length;
 };
 
-const handleGalleryUpload = async (event: Event, index: number) => {
+const setSlotUrl = (index: number, url: string | null): void => {
+  const slot = gallerySlots.value.find((s) => s.index === index);
+  if (slot) slot.url = url;
+  syncItemFromSlots();
+};
+
+const openGalleryManager = async (item: KatalogItem): Promise<void> => {
+  selectedKode.value = item.kode;
+  gallerySlots.value = Array.from({ length: MAX_SLOT }, (_, i) => ({ index: i + 1, url: null }));
+  isGalleryVisible.value = true;
+  isGalleryLoading.value = true;
+
+  try {
+    const res = await api.get<GalleryImage[]>(`/katalog/gallery/${item.kode}`);
+    res.data.forEach((img) => {
+      const slot = gallerySlots.value.find((s) => s.index === img.img_index);
+      if (slot) slot.url = img.img_url;
+    });
+  } catch (e) {
+    toast.error(errorMessage(e, "Gagal memuat galeri."));
+  } finally {
+    isGalleryLoading.value = false;
+  }
+};
+
+const openAdjacent = (offset: number): void => {
+  const target = filteredItems.value[galleryPosition.value + offset];
+  if (target && busySlot.value === null) openGalleryManager(target);
+};
+
+// Kompres di browser: foto HP (3-8 MB) otomatis jadi < 2 MB sebelum dikirim.
+const toJpegBlob = (canvas: HTMLCanvasElement, quality: number): Promise<Blob | null> =>
+  new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", quality));
+
+const prepareImage = async (file: File): Promise<File> => {
+  if (!ACCEPT_TYPES.includes(file.type)) {
+    throw new Error("Format harus JPG, PNG, atau WEBP.");
+  }
+
+  const bitmap = await createImageBitmap(file);
+  try {
+    const scale = Math.min(1, MAX_EDGE / Math.max(bitmap.width, bitmap.height));
+    const canvas = window.document.createElement("canvas");
+    canvas.width = Math.round(bitmap.width * scale);
+    canvas.height = Math.round(bitmap.height * scale);
+
+    const ctx = canvas.getContext("2d");
+    if (!ctx) throw new Error("Browser tidak mendukung pemrosesan gambar.");
+    ctx.fillStyle = "#ffffff"; // PNG transparan jadi latar putih
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+
+    for (const quality of [0.88, 0.75, 0.6]) {
+      const blob = await toJpegBlob(canvas, quality);
+      if (blob && blob.size <= MAX_UPLOAD_BYTES) {
+        const baseName = file.name.replace(/\.[^.]+$/, "") || "foto";
+        return new File([blob], `${baseName}.jpg`, { type: "image/jpeg" });
+      }
+    }
+    throw new Error("Gambar terlalu besar dan tidak bisa dikompres di bawah 2 MB.");
+  } finally {
+    bitmap.close();
+  }
+};
+
+const uploadToSlot = async (file: File, index: number): Promise<boolean> => {
+  const item = selectedItem.value;
+  if (!item) return false;
+
+  busySlot.value = index;
+  try {
+    const prepared = await prepareImage(file);
+    const formData = new FormData();
+    formData.append("image", prepared);
+    formData.append("index", String(index));
+
+    const res = await api.post<UploadResponse>(`/katalog/upload/${item.kode}`, formData);
+    setSlotUrl(index, res.data.imageUrl);
+    return true;
+  } catch (e) {
+    toast.error(`Slot ${index}: ${errorMessage(e, "Gagal upload gambar.")}`);
+    return false;
+  } finally {
+    busySlot.value = null;
+  }
+};
+
+const pickFile = (index: number): void => {
+  if (busySlot.value !== null) return;
+  pendingSlot.value = index;
+  slotFileInput.value?.click();
+};
+
+const onSlotFileChange = async (event: Event): Promise<void> => {
   const target = event.target as HTMLInputElement;
   const file = target.files?.[0];
-  if (!file || !selectedItemForGallery.value) return;
+  const index = pendingSlot.value;
+  target.value = "";
+  pendingSlot.value = null;
+  if (!file || index === null) return;
 
-  const formData = new FormData();
-  formData.append("image", file);
-  formData.append("index", index.toString());
-
-  isUploadingGallery.value = true;
-  try {
-    const response = await api.post(
-      `/katalog/upload/${selectedItemForGallery.value.kode}`,
-      formData
-    );
-    const slot = gallerySlots.value.find((s) => s.index === index);
-    if (slot) slot.url = response.data.imageUrl;
-    toast.success(`Gambar ${index} berhasil diupload!`);
-    fetchKatalog(); // Supaya thumbnail di tabel update jika yang diupload slot 1
-  } catch {
-    toast.error("Gagal upload gambar.");
-  } finally {
-    isUploadingGallery.value = false;
-    target.value = "";
+  const hadImage = !!gallerySlots.value.find((s) => s.index === index)?.url;
+  if (await uploadToSlot(file, index)) {
+    toast.success(hadImage ? `Foto slot ${index} diganti.` : `Foto slot ${index} ditambahkan.`);
   }
 };
 
-const onUrutanChange = () => {
-  isDirty.value = items.value.some(
-    (item) => Number(item.urutan) !== originalUrutanMap.value[item.kode]
-  );
+const onDrop = async (event: DragEvent, index: number): Promise<void> => {
+  dragSlot.value = null;
+  const file = event.dataTransfer?.files?.[0];
+  if (!file || busySlot.value !== null) return;
+  if (await uploadToSlot(file, index)) toast.success(`Foto slot ${index} tersimpan.`);
 };
 
-const promptDeleteGallery = (index: number) => {
+const triggerMultiUpload = (): void => {
+  if (busySlot.value !== null) return;
+  multiFileInput.value?.click();
+};
+
+const handleMultiUpload = async (event: Event): Promise<void> => {
+  const target = event.target as HTMLInputElement;
+  const files = target.files ? Array.from(target.files) : [];
+  target.value = "";
+  if (files.length === 0) return;
+
+  const emptySlots = gallerySlots.value.filter((s) => !s.url);
+  if (emptySlots.length === 0) {
+    toast.warning("Semua slot sudah terisi. Hapus atau ganti foto yang ada.");
+    return;
+  }
+  if (files.length > emptySlots.length) {
+    toast.warning(`Hanya ${emptySlots.length} slot kosong. Sisa file diabaikan.`);
+  }
+
+  const queue = files.slice(0, emptySlots.length);
+  let success = 0;
+  for (let i = 0; i < queue.length; i++) {
+    if (await uploadToSlot(queue[i], emptySlots[i].index)) success++;
+  }
+  if (success > 0) toast.success(`${success} foto berhasil diupload.`);
+};
+
+const promptDelete = (index: number): void => {
   dialogConfirmDelete.index = index;
   dialogConfirmDelete.show = true;
 };
 
-const executeGalleryDelete = async () => {
+const executeDelete = async (): Promise<void> => {
   const index = dialogConfirmDelete.index;
-  if (!selectedItemForGallery.value || index === null) return;
+  const item = selectedItem.value;
+  dialogConfirmDelete.show = false;
+  if (!item || index === null) return;
 
-  isDeletingGallery.value = index;
-  dialogConfirmDelete.show = false; // Tutup dialog
-
+  busySlot.value = index;
   try {
-    await api.delete(`/katalog/gallery/${selectedItemForGallery.value.kode}/${index}`);
-
-    // Kosongkan URL di UI secara instan
-    const slot = gallerySlots.value.find((s) => s.index === index);
-    if (slot) slot.url = null;
-
-    toast.success(`Gambar ${index} dihapus!`);
-    fetchKatalog(); // Refresh thumbnail tabel belakang
-  } catch {
-    toast.error("Gagal menghapus gambar.");
+    await api.delete(`/katalog/gallery/${item.kode}/${index}`);
+    setSlotUrl(index, null);
+    toast.success(`Foto slot ${index} dihapus.`);
+  } catch (e) {
+    toast.error(errorMessage(e, "Gagal menghapus gambar."));
   } finally {
-    isDeletingGallery.value = null;
+    busySlot.value = null;
   }
 };
 
-const triggerMultiUpload = () => {
-  if (multiFileInput.value) multiFileInput.value.click();
-};
-
-const handleMultiUpload = async (event: Event) => {
-  const target = event.target as HTMLInputElement;
-  const files = target.files;
-  if (!files || files.length === 0 || !selectedItemForGallery.value) return;
-
-  // Cari slot yang masih kosong
-  const emptySlots = gallerySlots.value.filter((s) => !s.url);
-  if (emptySlots.length === 0) {
-    toast.warning("Semua slot galeri sudah penuh!");
-    target.value = "";
-    return;
-  }
-
-  const filesToUpload = Array.from(files).slice(0, emptySlots.length);
-  if (files.length > emptySlots.length) {
-    toast.warning(`Hanya ${emptySlots.length} slot kosong tersedia. Sisa gambar diabaikan.`);
-  }
-
-  isUploadingGallery.value = true;
-  try {
-    for (let i = 0; i < filesToUpload.length; i++) {
-      const file = filesToUpload[i];
-      const targetSlot = emptySlots[i].index; // Ambil index slot kosong terdekat
-
-      const formData = new FormData();
-      formData.append("image", file);
-      formData.append("index", targetSlot.toString());
-
-      const response = await api.post(
-        `/katalog/upload/${selectedItemForGallery.value.kode}`,
-        formData
-      );
-      const slot = gallerySlots.value.find((s) => s.index === targetSlot);
-      if (slot) slot.url = response.data.imageUrl;
-    }
-    toast.success(`${filesToUpload.length} gambar berhasil diupload!`);
-    fetchKatalog();
-  } catch {
-    toast.error("Gagal mengupload sebagian gambar.");
-  } finally {
-    isUploadingGallery.value = false;
-    target.value = "";
-  }
-};
-
-const swapSlot = async (indexA: number, indexB: number) => {
-  if (!selectedItemForGallery.value || isSwapping.value) return;
-  if (indexB < 1 || indexB > 6) return;
+const swapSlot = async (indexA: number, indexB: number): Promise<void> => {
+  const item = selectedItem.value;
+  if (!item || isSwapping.value || busySlot.value !== null) return;
+  if (indexB < 1 || indexB > MAX_SLOT) return;
 
   const slotA = gallerySlots.value.find((s) => s.index === indexA);
   const slotB = gallerySlots.value.find((s) => s.index === indexB);
-  if (!slotA || !slotB) return;
+  if (!slotA || !slotB || (!slotA.url && !slotB.url)) return;
 
-  // Tukar secara optimis di UI biar terasa instan tanpa nunggu loading
-  const tempUrl = slotA.url;
+  // Tukar dulu di layar supaya terasa instan, batalkan jika server menolak
+  const urlA = slotA.url;
   slotA.url = slotB.url;
-  slotB.url = tempUrl;
+  slotB.url = urlA;
+  syncItemFromSlots();
 
   isSwapping.value = true;
   try {
-    await api.put(`/katalog/gallery/swap/${selectedItemForGallery.value.kode}/${indexA}/${indexB}`);
-    fetchKatalog(); // Refresh thumbnail latar belakang
-  } catch {
-    toast.error("Gagal menukar urutan gambar.");
-    // Rollback kalau gagal
-    const revertTemp = slotA.url;
-    slotA.url = slotB.url;
-    slotB.url = revertTemp;
+    await api.put(`/katalog/gallery/swap/${item.kode}/${indexA}/${indexB}`);
+  } catch (e) {
+    slotB.url = slotA.url;
+    slotA.url = urlA;
+    syncItemFromSlots();
+    toast.error(errorMessage(e, "Gagal menukar urutan gambar."));
   } finally {
     isSwapping.value = false;
   }
 };
 
-onMounted(() => {
-  fetchKatalog();
-});
+onMounted(fetchKatalog);
 </script>
 
 <template>
-  <PageLayout title="Admin Panel — Katalog Cek Stok" icon="mdi-view-dashboard-edit" desktop-mode>
+  <PageLayout
+    title="Admin Katalog"
+    subtitle="Atur foto dan urutan tampil di Katalog dan Cek Stok publik"
+    icon="mdi-image-multiple-outline"
+    menu-id="256"
+    desktop-mode
+  >
     <template #header-actions>
-      <v-btn
-        v-if="isDirty"
-        size="small"
-        variant="tonal"
-        color="warning"
-        prepend-icon="mdi-alert-circle-outline"
-        disabled
-        class="mr-1"
-      >
-        Ada perubahan belum disimpan
-      </v-btn>
-      <v-btn
-        color="primary"
-        size="small"
-        prepend-icon="mdi-content-save"
-        @click="saveUrutan"
-        :loading="isSaving"
-        :disabled="!isDirty"
-      >
-        Simpan Urutan
-      </v-btn>
       <v-btn
         size="small"
         variant="text"
         prepend-icon="mdi-refresh"
-        @click="fetchKatalog"
         :loading="isLoading"
+        :disabled="isSaving"
+        @click="fetchKatalog"
       >
-        Refresh
+        Muat ulang
+      </v-btn>
+      <v-btn
+        color="primary"
+        size="small"
+        variant="flat"
+        prepend-icon="mdi-content-save-outline"
+        :loading="isSaving"
+        :disabled="!isDirty"
+        @click="saveUrutan"
+      >
+        {{ isDirty ? `Simpan ${changedCount} urutan` : "Simpan urutan" }}
       </v-btn>
     </template>
 
     <div class="katalog-layout">
-      <!-- STAT BAR -->
-      <div class="stat-bar">
-        <div class="stat-item">
-          <v-icon size="14" color="primary" class="mr-1">mdi-database-outline</v-icon>
-          <span class="stat-label">Total Barang:</span>
-          <span class="stat-value">{{ totalItems.toLocaleString("id-ID") }}</span>
-        </div>
-        <v-divider vertical class="mx-2 stat-divider" />
-        <div class="stat-item">
-          <v-icon size="14" color="success" class="mr-1">mdi-image-check-outline</v-icon>
-          <span class="stat-label">Ada Gambar:</span>
-          <span class="stat-value text-success">{{ withImage }}</span>
-        </div>
-        <v-divider vertical class="mx-2 stat-divider" />
-        <div class="stat-item">
-          <v-icon size="14" color="error" class="mr-1">mdi-image-off-outline</v-icon>
-          <span class="stat-label">Belum Ada Gambar:</span>
-          <span class="stat-value text-error">{{ withoutImage }}</span>
-        </div>
-        <v-divider vertical class="mx-2 stat-divider" />
-        <div class="stat-item">
-          <v-icon size="14" color="grey-darken-1" class="mr-1">mdi-information-outline</v-icon>
-          <span class="stat-label text-grey-darken-1" style="font-style: italic">
-            Angka urutan lebih kecil = tampil lebih atas di Cek Stok publik.
-          </span>
+      <!-- RINGKASAN + FILTER -->
+      <div class="kt-toolbar">
+        <div class="kt-tiles" role="group" aria-label="Filter status foto">
+          <button
+            type="button"
+            class="kt-tile"
+            :class="{ 'kt-tile--active': statusFilter === 'ALL' }"
+            :aria-pressed="statusFilter === 'ALL'"
+            @click="statusFilter = 'ALL'"
+          >
+            <v-icon size="18">mdi-shape-outline</v-icon>
+            <span class="kt-tile__num">{{ totalItems.toLocaleString("id-ID") }}</span>
+            <span class="kt-tile__label">Semua barang</span>
+          </button>
+          <button
+            type="button"
+            class="kt-tile"
+            :class="{ 'kt-tile--active': statusFilter === 'HAS' }"
+            :aria-pressed="statusFilter === 'HAS'"
+            @click="statusFilter = 'HAS'"
+          >
+            <v-icon size="18">mdi-image-check-outline</v-icon>
+            <span class="kt-tile__num">{{ withImage.toLocaleString("id-ID") }}</span>
+            <span class="kt-tile__label">Sudah ada foto</span>
+          </button>
+          <button
+            type="button"
+            class="kt-tile kt-tile--warn"
+            :class="{ 'kt-tile--active': statusFilter === 'NONE' }"
+            :aria-pressed="statusFilter === 'NONE'"
+            @click="statusFilter = 'NONE'"
+          >
+            <v-icon size="18">mdi-image-off-outline</v-icon>
+            <span class="kt-tile__num">{{ withoutImage.toLocaleString("id-ID") }}</span>
+            <span class="kt-tile__label">Belum ada foto</span>
+          </button>
         </div>
 
         <v-spacer />
 
-        <div class="d-flex align-center gap-2">
-          <div style="width: 120px">
-            <v-select
-              v-model="selectedLengan"
-              :items="lenganList"
-              density="compact"
-              variant="outlined"
-              hide-details
-              bg-color="white"
-              class="filter-select-small"
-              label="Filter Lengan"
-            ></v-select>
-          </div>
-          <div style="width: 140px">
-            <v-select
-              v-model="selectedKategori"
-              :items="kategoriList"
-              density="compact"
-              variant="outlined"
-              hide-details
-              bg-color="white"
-              class="filter-select-small"
-              label="Filter Jenis Kain"
-            ></v-select>
-          </div>
-          <div class="search-wrap ml-1">
-            <v-icon size="14" color="grey-darken-1" class="mr-1">mdi-magnify</v-icon>
-            <input v-model="search" class="stat-search" placeholder="Cari kode atau nama..." />
-          </div>
+        <div class="kt-filters">
+          <v-select
+            v-model="selectedLengan"
+            :items="lenganList"
+            density="compact"
+            variant="outlined"
+            hide-details
+            bg-color="white"
+            class="kt-select"
+            label="Lengan"
+            style="width: 130px"
+          />
+          <v-select
+            v-model="selectedKategori"
+            :items="kategoriList"
+            density="compact"
+            variant="outlined"
+            hide-details
+            bg-color="white"
+            class="kt-select"
+            label="Jenis kain"
+            style="width: 160px"
+          />
+          <label class="kt-search">
+            <v-icon size="16" color="grey-darken-1">mdi-magnify</v-icon>
+            <input v-model="search" placeholder="Cari kode atau nama barang" />
+            <button
+              v-if="search"
+              type="button"
+              class="kt-search__clear"
+              aria-label="Hapus pencarian"
+              @click="search = ''"
+            >
+              <v-icon size="14">mdi-close</v-icon>
+            </button>
+          </label>
         </div>
       </div>
 
-      <!-- TABLE -->
+      <p class="kt-hint">
+        <v-icon size="14">mdi-sort-numeric-ascending</v-icon>
+        Urutan kecil tampil lebih dulu. Klik foto atau tombol Kelola Foto untuk mengubah galeri
+        (maksimal {{ MAX_SLOT }} foto per barang).
+      </p>
+
+      <!-- TABEL -->
       <div class="table-container">
+        <v-skeleton-loader
+          v-if="isLoading && items.length === 0"
+          type="table-row@10"
+          class="kt-skeleton"
+        />
         <v-data-table
+          v-else
           v-model:page="page"
           v-model:items-per-page="itemsPerPage"
           :headers="headers"
           :items="filteredItems"
           :loading="isLoading"
-          class="katalog-table header-browse-blue"
+          :row-props="(row) => ({ class: isChanged(row.item as KatalogItem) ? 'row-changed' : '' })"
+          class="katalog-table"
           density="compact"
           fixed-header
           height="100%"
-          :loading-text="'Memuat data katalog...'"
-          no-data-text="Tidak ada data katalog."
         >
-          <!-- Gambar -->
           <template #[`item.gambar_url`]="{ item }">
-            <div class="img-cell">
+            <button
+              type="button"
+              class="kt-thumb"
+              :title="`Kelola foto ${item.kode}`"
+              @click="openGalleryManager(item as KatalogItem)"
+            >
               <v-img
                 v-if="item.gambar_url"
                 :src="item.gambar_url"
-                width="48"
-                height="48"
+                width="52"
+                height="52"
                 cover
-                class="rounded img-thumb"
+                class="kt-thumb__img"
               >
                 <template #error>
-                  <div class="img-placeholder">
-                    <v-icon size="18" color="grey-lighten-1">mdi-image-broken-variant</v-icon>
-                  </div>
+                  <span class="kt-thumb__empty">
+                    <v-icon size="18" color="grey">mdi-image-broken-variant</v-icon>
+                  </span>
                 </template>
               </v-img>
-              <div v-else class="img-placeholder">
-                <v-icon size="18" color="grey-lighten-2">mdi-image-off-outline</v-icon>
-              </div>
-            </div>
+              <span v-else class="kt-thumb__empty">
+                <v-icon size="18" color="grey">mdi-image-plus-outline</v-icon>
+              </span>
+              <span
+                class="kt-thumb__count"
+                :class="{ 'kt-thumb__count--zero': fotoCount(item as KatalogItem) === 0 }"
+              >
+                {{ fotoCount(item as KatalogItem) }}/{{ MAX_SLOT }}
+              </span>
+            </button>
           </template>
 
-          <!-- Kode -->
           <template #[`item.kode`]="{ item }">
             <span class="kode-text">{{ item.kode }}</span>
           </template>
 
-          <!-- Nama -->
           <template #[`item.nama`]="{ item }">
             <span class="nama-text">{{ item.nama }}</span>
           </template>
 
-          <!-- Urutan -->
           <template #[`item.urutan`]="{ item }">
             <div class="urutan-cell">
               <input
                 v-model.number="item.urutan"
                 type="number"
+                min="1"
                 class="urutan-input"
                 :class="{ 'urutan-default': item.urutan >= 9999 }"
-                min="1"
+                :aria-label="`Urutan ${item.kode}`"
                 @input="onUrutanChange"
               />
             </div>
           </template>
 
-          <!-- Aksi -->
           <template #[`item.actions`]="{ item }">
             <v-btn
               size="x-small"
               color="primary"
-              variant="flat"
-              prepend-icon="mdi-image-multiple"
+              variant="outlined"
+              prepend-icon="mdi-image-edit-outline"
+              class="text-none"
               @click="openGalleryManager(item as KatalogItem)"
             >
-              Kelola Gambar
+              Kelola Foto
             </v-btn>
           </template>
 
-          <!-- Footer pagination -->
+          <template #no-data>
+            <div class="kt-empty">
+              <v-icon size="36" color="grey-lighten-1">mdi-image-search-outline</v-icon>
+              <p>Tidak ada barang yang cocok dengan filter.</p>
+              <v-btn v-if="hasActiveFilter" size="small" variant="tonal" @click="resetFilters">
+                Reset filter
+              </v-btn>
+            </div>
+          </template>
+
           <template #bottom="{ pageCount }">
             <div class="table-footer">
               <div class="footer-left">
                 <span class="footer-meta">Tampilkan</span>
-                <select class="footer-select" v-model.number="itemsPerPage">
+                <select v-model.number="itemsPerPage" class="footer-select">
                   <option :value="50">50</option>
                   <option :value="100">100</option>
                   <option :value="200">200</option>
@@ -494,24 +650,44 @@ onMounted(() => {
               </div>
 
               <div class="footer-pages">
-                <button class="fp-btn" :disabled="page === 1" @click="page = 1">
-                  <v-icon size="13">mdi-page-first</v-icon>
+                <button
+                  class="fp-btn"
+                  :disabled="page === 1"
+                  aria-label="Halaman pertama"
+                  @click="page = 1"
+                >
+                  <v-icon size="14">mdi-page-first</v-icon>
                 </button>
-                <button class="fp-btn" :disabled="page === 1" @click="page--">
-                  <v-icon size="13">mdi-chevron-left</v-icon>
+                <button
+                  class="fp-btn"
+                  :disabled="page === 1"
+                  aria-label="Halaman sebelumnya"
+                  @click="page--"
+                >
+                  <v-icon size="14">mdi-chevron-left</v-icon>
                 </button>
                 <span class="fp-info">Hal. {{ page }} / {{ pageCount }}</span>
-                <button class="fp-btn" :disabled="page >= pageCount" @click="page++">
-                  <v-icon size="13">mdi-chevron-right</v-icon>
+                <button
+                  class="fp-btn"
+                  :disabled="page >= pageCount"
+                  aria-label="Halaman berikutnya"
+                  @click="page++"
+                >
+                  <v-icon size="14">mdi-chevron-right</v-icon>
                 </button>
-                <button class="fp-btn" :disabled="page >= pageCount" @click="page = pageCount">
-                  <v-icon size="13">mdi-page-last</v-icon>
+                <button
+                  class="fp-btn"
+                  :disabled="page >= pageCount"
+                  aria-label="Halaman terakhir"
+                  @click="page = pageCount"
+                >
+                  <v-icon size="14">mdi-page-last</v-icon>
                 </button>
               </div>
 
               <div class="footer-right">
                 <span class="footer-meta">
-                  <strong>{{ filteredItems.length }}</strong> barang
+                  <strong>{{ filteredItems.length.toLocaleString("id-ID") }}</strong> barang
                 </span>
               </div>
             </div>
@@ -521,172 +697,215 @@ onMounted(() => {
     </div>
   </PageLayout>
 
-  <v-dialog v-model="isGalleryModalVisible" max-width="600px">
-    <v-card class="rounded-xl overflow-hidden elevation-10">
-      <v-toolbar color="primary" density="compact">
-        <v-toolbar-title class="text-body-2 font-weight-bold">
-          <v-icon start size="18">mdi-image-multiple</v-icon>
-          Kelola Galeri: {{ selectedItemForGallery?.kode }}
-        </v-toolbar-title>
-        <v-spacer />
-        <v-btn
-          size="small"
-          variant="flat"
-          color="white"
-          class="text-primary font-weight-bold ml-4 mr-2"
-          @click="triggerMultiUpload"
-          :loading="isUploadingGallery"
-          prepend-icon="mdi-image-plus"
-        >
-          Upload Multiple
-        </v-btn>
-        <input
-          type="file"
-          multiple
-          accept="image/jpeg, image/png, image/jpg"
-          class="d-none"
-          ref="multiFileInput"
-          @change="handleMultiUpload"
-        />
+  <!-- DIALOG GALERI -->
+  <v-dialog v-model="isGalleryVisible" max-width="780px" scrollable>
+    <v-card class="kg-dialog">
+      <div class="kg-head">
+        <div class="kg-head__title">
+          <span class="kg-head__kode">{{ selectedItem?.kode }}</span>
+          <span class="kg-head__nama">{{ selectedItem?.nama }}</span>
+        </div>
+        <span class="kg-head__count">{{ filledCount }}/{{ MAX_SLOT }} foto</span>
+
+        <div class="kg-head__nav">
+          <v-btn
+            icon="mdi-chevron-left"
+            size="small"
+            variant="text"
+            color="white"
+            title="Barang sebelumnya"
+            :disabled="galleryPosition <= 0 || busySlot !== null"
+            @click="openAdjacent(-1)"
+          />
+          <span class="kg-head__pos"> {{ galleryPosition + 1 }} / {{ filteredItems.length }} </span>
+          <v-btn
+            icon="mdi-chevron-right"
+            size="small"
+            variant="text"
+            color="white"
+            title="Barang berikutnya"
+            :disabled="
+              galleryPosition < 0 ||
+              galleryPosition >= filteredItems.length - 1 ||
+              busySlot !== null
+            "
+            @click="openAdjacent(1)"
+          />
+        </div>
+
         <v-btn
           icon="mdi-close"
-          @click="isGalleryModalVisible = false"
-          variant="text"
           size="small"
+          variant="text"
+          color="white"
+          title="Tutup"
+          @click="isGalleryVisible = false"
         />
-      </v-toolbar>
-      <v-card-text class="pa-4 bg-grey-lighten-5">
-        <v-row dense>
-          <v-col v-for="slot in gallerySlots" :key="slot.index" cols="4">
-            <v-card
-              variant="flat"
-              class="rounded-lg border pa-2 d-flex flex-column align-center bg-white h-100 position-relative card-gallery-slot"
-              height="165"
-              style="
-                border-style: dashed !important;
-                border-width: 1px !important;
-                border-color: #ddd !important;
-              "
-            >
-              <div class="text-caption font-weight-bold text-grey-darken-2 mb-1">
-                Slot {{ slot.index }}
-              </div>
+      </div>
 
-              <div
-                class="gallery-img-container flex-grow-1 d-flex align-center justify-center w-100 bg-grey-lighten-4 rounded mb-2 position-relative"
-              >
-                <v-img
+      <v-card-text class="kg-body">
+        <div class="kg-actions">
+          <v-btn
+            size="small"
+            color="primary"
+            variant="flat"
+            prepend-icon="mdi-image-multiple-outline"
+            class="text-none"
+            :disabled="busySlot !== null || filledCount >= MAX_SLOT"
+            @click="triggerMultiUpload"
+          >
+            Upload beberapa foto
+          </v-btn>
+          <span class="kg-actions__hint">
+            Foto otomatis dikompres dan dipotong persegi. Tarik file langsung ke kotak untuk mengisi
+            atau mengganti.
+          </span>
+        </div>
+
+        <div class="kg-grid">
+          <div
+            v-for="slot in gallerySlots"
+            :key="slot.index"
+            class="kg-slot"
+            :class="{
+              'kg-slot--filled': !!slot.url,
+              'kg-slot--drag': dragSlot === slot.index,
+            }"
+            @dragover.prevent="dragSlot = slot.index"
+            @dragleave="dragSlot = null"
+            @drop.prevent="onDrop($event, slot.index)"
+          >
+            <div class="kg-slot__media">
+              <v-skeleton-loader v-if="isGalleryLoading" type="image" class="kg-slot__skeleton" />
+              <template v-else>
+                <img
                   v-if="slot.url"
+                  :key="slot.url"
                   :src="slot.url"
-                  width="100%"
-                  height="80"
-                  cover
-                  class="rounded"
+                  :alt="`Foto slot ${slot.index}`"
+                  class="kg-slot__img"
                 />
-                <v-icon v-else size="32" color="grey-lighten-2">mdi-image-plus</v-icon>
-
-                <div
-                  class="swap-overlay d-flex align-center justify-space-between w-100 px-1 position-absolute"
-                  style="top: 50%; transform: translateY(-50%); z-index: 2"
+                <button
+                  v-else
+                  type="button"
+                  class="kg-slot__empty"
+                  :disabled="busySlot !== null"
+                  @click="pickFile(slot.index)"
                 >
-                  <v-btn
-                    v-if="slot.index > 1"
-                    icon="mdi-chevron-left"
-                    size="x-small"
-                    color="rgba(0,0,0,0.6)"
-                    class="text-white swap-btn"
-                    @click.stop="swapSlot(slot.index, slot.index - 1)"
-                    :disabled="isSwapping"
-                  ></v-btn>
-                  <div v-else></div>
-                  <v-btn
-                    v-if="slot.index < 6"
-                    icon="mdi-chevron-right"
-                    size="x-small"
-                    color="rgba(0,0,0,0.6)"
-                    class="text-white swap-btn"
-                    @click.stop="swapSlot(slot.index, slot.index + 1)"
-                    :disabled="isSwapping"
-                  ></v-btn>
-                </div>
-              </div>
+                  <v-icon size="28">mdi-image-plus-outline</v-icon>
+                  <span>Tambah foto</span>
+                  <small>atau tarik file ke sini</small>
+                </button>
+              </template>
 
-              <input
-                type="file"
-                :id="`slot-file-${slot.index}`"
-                class="d-none"
-                accept="image/jpeg, image/png, image/jpg"
-                @change="(e) => handleGalleryUpload(e, slot.index)"
+              <span class="kg-slot__no">{{ slot.index }}</span>
+              <span v-if="slot.index === primaryIndex" class="kg-slot__main">Utama</span>
+
+              <div v-if="busySlot === slot.index" class="kg-slot__busy">
+                <v-progress-circular indeterminate size="28" width="3" color="white" />
+              </div>
+            </div>
+
+            <div class="kg-slot__bar">
+              <v-btn
+                icon="mdi-chevron-left"
+                size="x-small"
+                variant="text"
+                title="Geser ke kiri"
+                :disabled="slot.index === 1 || isSwapping || busySlot !== null || !slot.url"
+                @click="swapSlot(slot.index, slot.index - 1)"
               />
+              <v-btn
+                size="x-small"
+                variant="flat"
+                :color="slot.url ? 'secondary' : 'primary'"
+                class="text-none kg-slot__main-btn"
+                :disabled="busySlot !== null"
+                @click="pickFile(slot.index)"
+              >
+                {{ slot.url ? "Ganti" : "Upload" }}
+              </v-btn>
+              <v-btn
+                icon="mdi-delete-outline"
+                size="x-small"
+                variant="text"
+                color="error"
+                title="Hapus foto"
+                :disabled="!slot.url || busySlot !== null"
+                @click="promptDelete(slot.index)"
+              />
+              <v-btn
+                icon="mdi-chevron-right"
+                size="x-small"
+                variant="text"
+                title="Geser ke kanan"
+                :disabled="slot.index === MAX_SLOT || isSwapping || busySlot !== null || !slot.url"
+                @click="swapSlot(slot.index, slot.index + 1)"
+              />
+            </div>
+          </div>
+        </div>
 
-              <div class="d-flex w-100 gap-1 mt-auto">
-                <v-btn
-                  size="x-small"
-                  :color="slot.url ? 'blue-grey' : 'primary'"
-                  variant="flat"
-                  class="flex-grow-1 text-none font-weight-bold"
-                  @click="triggerSlotUpload(slot.index)"
-                  :loading="isUploadingGallery"
-                >
-                  <v-icon start size="14">{{
-                    slot.url ? "mdi-image-edit-outline" : "mdi-upload"
-                  }}</v-icon>
-                  {{ slot.url ? "Ganti" : "Upload" }}
-                </v-btn>
-
-                <v-btn
-                  v-if="slot.url"
-                  size="x-small"
-                  color="error"
-                  variant="tonal"
-                  icon
-                  width="28"
-                  height="28"
-                  :loading="isDeletingGallery === slot.index"
-                  @click="promptDeleteGallery(slot.index)"
-                >
-                  <v-icon size="16">mdi-delete-outline</v-icon>
-                </v-btn>
-              </div>
-            </v-card>
-          </v-col>
-        </v-row>
+        <input
+          ref="slotFileInput"
+          type="file"
+          class="d-none"
+          :accept="ACCEPT_ATTR"
+          @change="onSlotFileChange"
+        />
+        <input
+          ref="multiFileInput"
+          type="file"
+          multiple
+          class="d-none"
+          :accept="ACCEPT_ATTR"
+          @change="handleMultiUpload"
+        />
       </v-card-text>
     </v-card>
   </v-dialog>
 
-  <v-dialog v-model="dialogConfirmDelete.show" max-width="400px">
-    <v-card class="rounded-xl overflow-hidden">
-      <v-card-title
-        class="text-h6 font-weight-bold d-flex align-center py-3 bg-red-darken-1 text-white"
-      >
-        <v-icon start class="mr-2">mdi-alert-octagon-outline</v-icon>
-        Konfirmasi Hapus
-      </v-card-title>
-      <v-card-text class="pt-4 text-body-1 bg-white">
-        Apakah Anda yakin ingin menghapus gambar pada
-        <strong>Slot {{ dialogConfirmDelete.index }}</strong
-        >? <br /><br />Gambar yang dihapus tidak dapat dikembalikan.
+  <!-- KONFIRMASI HAPUS -->
+  <v-dialog v-model="dialogConfirmDelete.show" max-width="380px">
+    <v-card class="kg-dialog kg-confirm">
+      <div class="kg-confirm__head">
+        <v-icon size="20">mdi-alert-outline</v-icon>
+        Hapus foto slot {{ dialogConfirmDelete.index }}?
+      </div>
+      <v-card-text class="kg-confirm__body">
+        Foto ini dihapus dari galeri {{ selectedItem?.kode }} dan tidak bisa dikembalikan. Foto lain
+        tidak terpengaruh.
       </v-card-text>
-      <v-card-actions class="px-4 py-3 bg-grey-lighten-5 border-t">
-        <v-spacer></v-spacer>
-        <v-btn color="grey-darken-3" variant="text" @click="dialogConfirmDelete.show = false"
-          >Batal</v-btn
-        >
+      <v-card-actions class="kg-confirm__foot">
+        <v-spacer />
+        <v-btn variant="text" size="small" @click="dialogConfirmDelete.show = false">Batal</v-btn>
         <v-btn
-          color="red"
+          color="primary"
           variant="flat"
-          class="px-4 font-weight-bold"
-          @click="executeGalleryDelete"
-          prepend-icon="mdi-delete"
-          >Hapus</v-btn
+          size="small"
+          prepend-icon="mdi-delete-outline"
+          @click="executeDelete"
         >
+          Hapus foto
+        </v-btn>
       </v-card-actions>
     </v-card>
   </v-dialog>
 </template>
 
 <style scoped>
+.katalog-layout,
+.kg-dialog {
+  --k-red: #b71c1c;
+  --k-red-dark: #8e0000;
+  --k-red-tint: #fdecea;
+  --k-red-line: #f3c4c0;
+  --k-yellow: #ffc107;
+  --k-ink: #1a1a1a;
+  --k-muted: #5f5f5f;
+  font-size: 11px;
+}
+
 /* ===== LAYOUT ===== */
 .katalog-layout {
   display: flex;
@@ -695,150 +914,260 @@ onMounted(() => {
   overflow: hidden;
 }
 
-/* ===== STAT BAR ===== */
-.stat-bar {
+/* ===== TOOLBAR ===== */
+.kt-toolbar {
   flex-shrink: 0;
   display: flex;
   align-items: center;
-  gap: 4px;
-  padding: 6px 12px;
-  background-color: rgb(var(--v-theme-surface));
-  border-bottom: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
-  font-size: 11px;
-}
-
-.stat-item {
-  display: flex;
-  align-items: center;
-  gap: 3px;
-  white-space: nowrap;
-}
-
-.stat-label {
-  color: rgba(var(--v-theme-on-surface), 0.6);
-  font-size: 11px;
-}
-
-.stat-value {
-  font-weight: 700;
-  font-size: 11px;
-  color: rgb(var(--v-theme-on-surface));
-}
-
-.stat-divider {
-  height: 14px !important;
-  opacity: 0.3;
-}
-
-/* ===== SEARCH IN STAT BAR ===== */
-.search-wrap {
-  display: flex;
-  align-items: center;
-  border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
-  border-radius: 6px;
-  padding: 3px 8px;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding: 8px 12px;
   background: rgb(var(--v-theme-surface));
+  border-bottom: 1px solid var(--k-red-line);
 }
 
-.stat-search {
+.kt-tiles {
+  display: flex;
+  gap: 8px;
+}
+
+.kt-tile {
+  display: grid;
+  grid-template-columns: auto auto;
+  grid-template-areas:
+    "icon num"
+    "label label";
+  align-items: center;
+  column-gap: 6px;
+  min-width: 118px;
+  padding: 6px 10px;
+  text-align: left;
+  color: var(--k-ink);
+  background: #fff;
+  border: 1px solid #e0e0e0;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: border-color 0.15s, background-color 0.15s;
+}
+
+.kt-tile .v-icon {
+  grid-area: icon;
+  color: var(--k-muted);
+}
+
+.kt-tile__num {
+  grid-area: num;
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.1;
+}
+
+.kt-tile__label {
+  grid-area: label;
+  font-size: 11px;
+  color: var(--k-muted);
+}
+
+.kt-tile:hover {
+  border-color: var(--k-red);
+}
+
+.kt-tile--active {
+  background: var(--k-red-tint);
+  border-color: var(--k-red);
+  box-shadow: inset 3px 0 0 var(--k-red);
+}
+
+.kt-tile--active .v-icon,
+.kt-tile--active .kt-tile__num {
+  color: var(--k-red);
+}
+
+.kt-tile--warn:not(.kt-tile--active) .kt-tile__num {
+  color: var(--k-red-dark);
+}
+
+.kt-tile:focus-visible,
+.kg-slot__empty:focus-visible,
+.kt-thumb:focus-visible {
+  outline: 2px solid var(--k-red);
+  outline-offset: 2px;
+}
+
+.kt-filters {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.kt-select :deep(.v-field__input),
+.kt-select :deep(.v-label) {
+  font-size: 11px;
+}
+
+.kt-select :deep(.v-field) {
+  --v-field-input-padding-top: 4px;
+  --v-field-input-padding-bottom: 4px;
+}
+
+.kt-search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 240px;
+  height: 36px;
+  padding: 0 8px;
+  background: #fff;
+  border: 1px solid #bdbdbd;
+  border-radius: 4px;
+  cursor: text;
+}
+
+.kt-search:focus-within {
+  border-color: var(--k-red);
+  box-shadow: 0 0 0 1px var(--k-red);
+}
+
+.kt-search input {
+  flex: 1;
+  min-width: 0;
+  font-size: 11px;
+  background: transparent;
   border: none;
   outline: none;
-  font-size: 11px;
-  color: rgb(var(--v-theme-on-surface));
-  background: transparent;
-  width: 220px;
 }
 
-.stat-search::placeholder {
-  color: rgba(var(--v-theme-on-surface), 0.4);
+.kt-search__clear {
+  display: inline-flex;
+  padding: 2px;
+  color: var(--k-muted);
+  border-radius: 50%;
 }
 
-/* ===== TABLE CONTAINER ===== */
+.kt-search__clear:hover {
+  background: var(--k-red-tint);
+  color: var(--k-red);
+}
+
+.kt-hint {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  padding: 6px 12px;
+  color: var(--k-muted);
+  background: #fafafa;
+  border-bottom: 1px solid #eee;
+}
+
+/* ===== TABEL ===== */
 .table-container {
-  flex-grow: 1;
+  flex: 1;
   min-height: 0;
-  overflow: hidden;
+  background: #fff;
 }
 
-/* ===== TABLE STYLES ===== */
+.kt-skeleton {
+  padding: 8px 12px;
+}
+
 .katalog-table {
   height: 100%;
-  font-size: 11px !important;
+  font-size: 11px;
 }
 
 .katalog-table :deep(.v-table__wrapper) {
-  height: 100% !important;
-  overflow-y: auto !important;
+  overflow: auto;
 }
 
-/* Header — biru seperti SO Browse */
 .katalog-table :deep(thead tr th) {
-  background-color: #e3f2fd !important;
-  color: #0d47a1 !important;
-  font-weight: 700 !important;
-  text-transform: uppercase;
-  font-size: 11px !important;
   height: 36px !important;
-  border-bottom: 2px solid #1976d2 !important;
-  padding: 0 10px !important;
+  font-size: 11px !important;
+  font-weight: 700 !important;
+  color: var(--k-red-dark) !important;
+  background-color: var(--k-red-tint) !important;
+  border-bottom: 2px solid var(--k-red) !important;
   white-space: nowrap;
-  letter-spacing: 0.3px;
 }
 
-/* Row */
 .katalog-table :deep(tbody tr td) {
+  height: 64px !important;
   font-size: 11px !important;
-  height: 52px !important;
-  border-bottom: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)) !important;
-  padding: 4px 10px !important;
-  vertical-align: middle;
+  border-bottom: 1px solid #f0f0f0 !important;
 }
 
 .katalog-table :deep(tbody tr:hover td) {
-  background-color: rgba(var(--v-theme-primary), 0.04) !important;
+  background: #fff6f5 !important;
 }
 
-/* ===== CELL CONTENT ===== */
-.img-cell {
+.katalog-table :deep(tbody tr.row-changed td) {
+  background: #fffbe6 !important;
+}
+
+.katalog-table :deep(tbody tr.row-changed td:first-child) {
+  box-shadow: inset 3px 0 0 var(--k-yellow);
+}
+
+/* Foto */
+.kt-thumb {
+  position: relative;
+  display: block;
+  width: 52px;
+  height: 52px;
+  padding: 0;
+  overflow: hidden;
+  background: #f5f5f5;
+  border: 1px solid #e0e0e0;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.kt-thumb:hover {
+  border-color: var(--k-red);
+}
+
+.kt-thumb__img {
+  border-radius: 5px;
+}
+
+.kt-thumb__empty {
   display: flex;
   align-items: center;
   justify-content: center;
+  width: 100%;
+  height: 100%;
+  background: #f5f5f5;
 }
 
-.img-thumb {
-  border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
+.kt-thumb__count {
+  position: absolute;
+  right: 2px;
+  bottom: 2px;
+  padding: 0 4px;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 14px;
+  color: #fff;
+  background: rgba(26, 26, 26, 0.78);
+  border-radius: 3px;
 }
 
-.img-placeholder {
-  width: 48px;
-  height: 48px;
-  border-radius: 4px;
-  background: rgba(var(--v-theme-on-surface), 0.05);
-  border: 1px dashed rgba(var(--v-theme-on-surface), 0.15);
-  display: flex;
-  align-items: center;
-  justify-content: center;
+.kt-thumb__count--zero {
+  background: var(--k-red);
 }
 
 .kode-text {
-  font-family: "Courier New", monospace;
-  font-size: 11px;
+  font-family: "Roboto Mono", "Consolas", monospace;
   font-weight: 600;
-  color: #0d47a1;
-  background: #e3f2fd;
-  padding: 2px 6px;
-  border-radius: 4px;
-  letter-spacing: 0.3px;
+  color: var(--k-red-dark);
 }
 
 .nama-text {
-  font-size: 11px;
-  font-weight: 500;
-  color: rgb(var(--v-theme-on-surface));
-  line-height: 1.3;
+  color: var(--k-ink);
 }
 
-/* ===== URUTAN INPUT ===== */
 .urutan-cell {
   display: flex;
   justify-content: center;
@@ -847,15 +1176,14 @@ onMounted(() => {
 .urutan-input {
   width: 72px;
   height: 28px;
-  border: 1px solid rgba(var(--v-border-color), 0.6);
-  border-radius: 4px;
-  text-align: center;
-  font-size: 12px;
+  padding: 0 6px;
+  font-size: 11px;
   font-weight: 700;
-  color: rgb(var(--v-theme-on-surface));
-  background: rgb(var(--v-theme-surface));
+  text-align: center;
+  background: #fff;
+  border: 1px solid #bdbdbd;
+  border-radius: 4px;
   outline: none;
-  transition: border-color 0.15s;
   -moz-appearance: textfield;
   appearance: textfield;
 }
@@ -863,113 +1191,322 @@ onMounted(() => {
 .urutan-input::-webkit-inner-spin-button,
 .urutan-input::-webkit-outer-spin-button {
   -webkit-appearance: none;
+  margin: 0;
 }
 
 .urutan-input:focus {
-  border-color: #1976d2;
-  box-shadow: 0 0 0 2px rgba(25, 118, 210, 0.15);
+  border-color: var(--k-red);
+  box-shadow: 0 0 0 1px var(--k-red);
 }
 
 .urutan-input.urutan-default {
-  color: rgba(var(--v-theme-on-surface), 0.4);
-  font-weight: 500;
+  font-weight: 400;
+  color: #9e9e9e;
+  background: #fafafa;
 }
 
-/* ===== TABLE FOOTER ===== */
+.kt-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 32px 0;
+  color: var(--k-muted);
+}
+
+.kt-empty p {
+  margin: 0;
+}
+
+/* ===== FOOTER TABEL ===== */
 .table-footer {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 8px 12px;
-  border-top: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
-  background: rgb(var(--v-theme-surface));
   gap: 12px;
-  font-size: 11px;
+  padding: 6px 12px;
+  background: #fafafa;
+  border-top: 1px solid var(--k-red-line);
 }
 
 .footer-left,
-.footer-right {
+.footer-right,
+.footer-pages {
   display: flex;
   align-items: center;
   gap: 6px;
 }
 
 .footer-meta {
-  font-size: 11px;
-  color: rgba(var(--v-theme-on-surface), 0.5);
+  color: var(--k-muted);
 }
 
 .footer-select {
-  appearance: none;
-  background: rgba(var(--v-theme-on-surface), 0.05);
-  border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
+  height: 24px;
+  padding: 0 4px;
+  background: #fff;
+  border: 1px solid #bdbdbd;
   border-radius: 4px;
-  padding: 2px 20px 2px 8px;
-  font-size: 11px;
-  color: rgb(var(--v-theme-on-surface));
-  cursor: pointer;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' height='5'%3E%3Cpath d='M0 0l4 5 4-5z' fill='%23999'/%3E%3C/svg%3E");
-  background-repeat: no-repeat;
-  background-position: right 5px center;
 }
 
-.footer-pages {
+.fp-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  background: #fff;
+  border: 1px solid #d0d0d0;
+  border-radius: 4px;
+}
+
+.fp-btn:hover:not(:disabled) {
+  color: var(--k-red);
+  border-color: var(--k-red);
+}
+
+.fp-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.fp-info {
+  min-width: 80px;
+  text-align: center;
+  font-weight: 600;
+}
+
+/* ===== DIALOG GALERI ===== */
+.kg-dialog {
+  overflow: hidden;
+  border-radius: 10px !important;
+}
+
+.kg-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 8px 8px 16px;
+  color: #fff;
+  background: linear-gradient(135deg, var(--k-red) 0%, var(--k-red-dark) 100%);
+}
+
+.kg-head__title {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.kg-head__kode {
+  font-family: "Roboto Mono", "Consolas", monospace;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.kg-head__nama {
+  overflow: hidden;
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  opacity: 0.9;
+}
+
+.kg-head__count {
+  padding: 2px 8px;
+  font-weight: 700;
+  color: var(--k-ink);
+  background: var(--k-yellow);
+  border-radius: 10px;
+  white-space: nowrap;
+}
+
+.kg-head__nav {
   display: flex;
   align-items: center;
   gap: 2px;
 }
 
-.fp-btn :deep(.v-icon) {
-  color: #555;
-}
-
-.fp-info {
-  font-weight: 600;
-  color: rgb(var(--v-theme-on-surface));
-  padding: 0 8px;
+.kg-head__pos {
+  min-width: 56px;
+  text-align: center;
   white-space: nowrap;
 }
 
-.footer-right strong {
-  color: rgb(var(--v-theme-on-surface));
+.kg-body {
+  padding: 12px 16px 16px !important;
+  background: #fafafa;
+}
+
+.kg-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.kg-actions__hint {
+  color: var(--k-muted);
+}
+
+.kg-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.kg-slot {
+  overflow: hidden;
+  background: #fff;
+  border: 1px dashed #cfcfcf;
+  border-radius: 8px;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+
+.kg-slot--filled {
+  border-style: solid;
+  border-color: #e0e0e0;
+}
+
+.kg-slot--drag {
+  border-color: var(--k-red);
+  box-shadow: 0 0 0 2px var(--k-red-line);
+}
+
+.kg-slot__media {
+  position: relative;
+  aspect-ratio: 1 / 1;
+  background: #f3f3f3;
+}
+
+.kg-slot__img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.kg-slot__skeleton,
+.kg-slot__skeleton :deep(.v-skeleton-loader__image) {
+  width: 100%;
+  height: 100%;
+}
+
+.kg-slot__empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  width: 100%;
+  height: 100%;
+  color: var(--k-muted);
+}
+
+.kg-slot__empty:hover:not(:disabled) {
+  color: var(--k-red);
+  background: var(--k-red-tint);
+}
+
+.kg-slot__empty small {
+  font-size: 10px;
+  opacity: 0.8;
+}
+
+.kg-slot__no {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  width: 20px;
+  height: 20px;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 20px;
+  text-align: center;
+  color: #fff;
+  background: rgba(26, 26, 26, 0.7);
+  border-radius: 50%;
+}
+
+.kg-slot__main {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  padding: 0 6px;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 18px;
+  color: var(--k-ink);
+  background: var(--k-yellow);
+  border-radius: 9px;
+}
+
+.kg-slot__busy {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(142, 0, 0, 0.55);
+}
+
+.kg-slot__bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 2px;
+  padding: 4px;
+  border-top: 1px solid #eee;
+}
+
+.kg-slot__main-btn {
+  flex: 1;
   font-weight: 700;
 }
 
-/* ===== MODAL GALLERY ===== */
-.gallery-img-container {
-  height: 80px;
-  border: 1px solid #eee;
-  overflow: hidden;
+/* ===== KONFIRMASI HAPUS ===== */
+.kg-confirm__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 16px;
+  font-size: 13px;
+  font-weight: 700;
+  color: #fff;
+  background: var(--k-red);
 }
 
-.gap-1 {
-  gap: 4px;
+.kg-confirm__body {
+  padding: 16px !important;
+  font-size: 12px;
+  line-height: 1.5;
 }
 
-/* ===== SWAP BUTTON ===== */
-.swap-btn {
-  width: 22px !important;
-  height: 22px !important;
-}
-.swap-btn :deep(.v-icon) {
-  font-size: 16px !important;
+.kg-confirm__foot {
+  padding: 8px 12px;
+  background: #fafafa;
+  border-top: 1px solid #eee;
 }
 
-/* ===== CUSTOM FILTER SELECT MINI ===== */
-.filter-select-small :deep(.v-field__input) {
-  font-size: 11px !important;
-  padding-top: 2px !important;
-  padding-bottom: 2px !important;
-  min-height: 28px !important;
+@media (max-width: 720px) {
+  .kg-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .kg-actions {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .kt-search {
+    width: 100%;
+  }
 }
 
-.filter-select-small :deep(.v-field__append-inner) {
-  padding-top: 2px !important;
-  padding-bottom: 2px !important;
-}
-
-.filter-select-small :deep(.v-label) {
-  font-size: 11px !important;
-  top: 4px !important;
+@media (prefers-reduced-motion: reduce) {
+  .kt-tile,
+  .kg-slot {
+    transition: none;
+  }
 }
 </style>

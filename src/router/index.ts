@@ -435,15 +435,10 @@ const routes = [
     component: KatalogView,
     meta: { title: "Katalog Produk", layout: "PrintLayout", requiresAuth: false, public: true },
   },
+  // Alamat lama (bookmark, redirect login Tracking) diarahkan ke alamat menu baru
   {
     path: "/admin-katalog",
-    name: "AdminKatalog",
-    component: AdminKatalogView,
-    meta: {
-      title: "Admin Panel Katalog",
-      requiresAuth: true, // WAJIB LOGIN
-      layout: "DefaultLayout", // Pakai layout bawaan sistem (sidebar/header admin)
-    },
+    redirect: "/gudang-dc/master-data/admin-katalog",
   },
   {
     path: "/file/manual",
@@ -2156,6 +2151,16 @@ const routes = [
     name: "BarangDcEdit",
     component: BarangDcCreateView,
     meta: { title: "Ubah Barang DC", requiresAuth: true, menuId: "204" },
+  },
+  {
+    path: "/gudang-dc/master-data/admin-katalog",
+    name: "AdminKatalog",
+    component: AdminKatalogView,
+    meta: {
+      title: "Admin Katalog",
+      requiresAuth: true,
+      menuId: "256",
+    },
   },
   {
     path: "/gudang-dc/master-data/price-list",

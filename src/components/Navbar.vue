@@ -430,6 +430,7 @@ const menuItems: NavItem[] = [
             title: "Master Barang External",
             to: "/gudang-dc/master-data/barang-external",
           },
+          { title: "Admin Katalog", to: "/gudang-dc/master-data/admin-katalog" },
         ],
       },
       {

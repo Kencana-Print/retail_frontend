@@ -9,6 +9,7 @@ export const PAGE_ICONS: Record<string, string> = {
   "/daftar/suppliers": "mdi-truck-delivery-outline",
   "/gudang-dc/master-data": "mdi-database-outline",
   "/gudang-dc/master-data/barang-dc": "mdi-package-variant-closed",
+  "/gudang-dc/master-data/admin-katalog": "mdi-image-multiple-outline",
   "/gudang-dc/master-data/barang-external": "mdi-link-variant",
   "/gudang-dc/master-data/jenis-kain": "mdi-texture",
   "/gudang-dc/master-data/lengan": "mdi-tshirt-crew-outline",
