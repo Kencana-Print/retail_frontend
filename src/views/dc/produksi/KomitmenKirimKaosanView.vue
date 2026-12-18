@@ -24,7 +24,7 @@ type SubTab =
   | "BELUM_PLANNING"
   | "PERLU_RESCHEDULE"
   | "MONITORING_KONSELING"
-  | "MONITORING_PRODUKSI"
+  | "MONITORING_PLANNING"
   | "SELESAI"
   | "SO_LAMA";
 type StatusKomitmen =
@@ -84,6 +84,13 @@ interface KomitmenRow {
   ItemDc?: ItemDc[];
   StokRiilDc?: number;
   Pareto?: boolean;
+  TglSpk?: string | null;
+  TglClosedSpk?: string | null;
+  QtyJadiAwal?: number;
+  QtySelesaiMinggu?: number;
+  PersenCapaian?: number;
+  AlasanKonseling?: string | null;
+  BisaAjukanClose?: boolean;
   [key: string]: unknown;
 }
 
@@ -98,11 +105,30 @@ interface ParetoItem {
   qty: number;
 }
 
+interface PlanningGroup {
+  PjwNomor: string;
+  PjwTgl1: string;
+  PjwTgl2: string;
+  JumlahItem: number;
+  JumlahBerjalan: number;
+  JumlahPerluReschedule: number;
+  TotalPesan: number;
+  TotalRencana: number;
+  TotalQtyJadiAwal: number;
+  TotalSelesaiMinggu: number;
+  TotalQtyJadi: number;
+  TotalSisa: number;
+  PersenCapaian: number;
+  Items: KomitmenRow[];
+}
+
 interface BrowseResponse {
   Hari: string;
   Counts: Record<SubTab, number>;
   Rows: KomitmenRow[];
   Pareto: ParetoItem[];
+  Groups?: PlanningGroup[];
+  TotalGroups?: number;
 }
 
 interface ColumnFilter {
@@ -123,12 +149,18 @@ const counts = ref<Record<SubTab, number>>({
   BELUM_PLANNING: 0,
   PERLU_RESCHEDULE: 0,
   MONITORING_KONSELING: 0,
-  MONITORING_PRODUKSI: 0,
+  MONITORING_PLANNING: 0,
   SELESAI: 0,
   SO_LAMA: 0,
 });
 const loading = ref(true);
 const expanded = ref<string[]>([]);
+const groups = ref<PlanningGroup[]>([]);
+const totalGroups = ref(0);
+const planningPage = ref(1);
+const planningLimit = ref(10);
+const isMonPlanning = computed(() => filters.sub === "MONITORING_PLANNING");
+const totalPages = computed(() => Math.max(1, Math.ceil(totalGroups.value / planningLimit.value)));
 
 const filters = reactive({
   startDate: format(subDays(new Date(), 30), "yyyy-MM-dd"),
@@ -149,7 +181,7 @@ const SUB_TABS: { value: SubTab; label: string }[] = [
   { value: "BELUM_PLANNING", label: "Belum Planning" },
   { value: "PERLU_RESCHEDULE", label: "Perlu Reschedule" },
   { value: "MONITORING_KONSELING", label: "Monitoring Konseling" },
-  { value: "MONITORING_PRODUKSI", label: "Monitoring Produksi" },
+  { value: "MONITORING_PLANNING", label: "Monitoring Planning" },
   { value: "SELESAI", label: "Selesai" },
   { value: "SO_LAMA", label: "SO Lama" },
 ];
@@ -171,6 +203,20 @@ const baseHeaders: DataTableHeader[] = [
   { title: "Reschedule", key: "TglReschedule", width: 100 },
   { title: "Status", key: "Status", align: "center", width: 150 },
   { title: "Konseling", key: "konselingLabel", align: "center", width: 150 },
+];
+const planningHeaders: DataTableHeader[] = [
+  { title: "", key: "data-table-expand", width: 50, fixed: true },
+  { title: "Week", key: "PjwNomor", width: 170, fixed: true },
+  { title: "Jml Item", key: "JumlahItem", align: "center", width: 80 },
+  { title: "Berjalan", key: "JumlahBerjalan", align: "center", width: 85 },
+  { title: "Perlu Resch.", key: "JumlahPerluReschedule", align: "center", width: 95 },
+  { title: "Total Pesan", key: "TotalPesan", align: "end", width: 95 },
+  { title: "Target Minggu", key: "TotalRencana", align: "end", width: 105 },
+  { title: "Jadi Awal", key: "TotalQtyJadiAwal", align: "end", width: 90 },
+  { title: "Selesai Minggu", key: "TotalSelesaiMinggu", align: "end", width: 110 },
+  { title: "Total Jadi", key: "TotalQtyJadi", align: "end", width: 95 },
+  { title: "Total Sisa", key: "TotalSisa", align: "end", width: 90 },
+  { title: "Capaian", key: "PersenCapaian", align: "center", width: 120 },
 ];
 const kolomDc: DataTableHeader[] = [
   { title: "Stok Riil DC", key: "StokRiilDc", align: "end", width: 100 },
@@ -243,6 +289,15 @@ const tableRows = computed<TableRow[]>(() =>
     })
   )
 );
+
+const warnaPersen = (p: number) =>
+  p >= 100 ? "green" : p >= 70 ? "orange" : p > 0 ? "blue" : "grey";
+
+const formatAlasanKonseling = (v?: string | null) => {
+  if (!v) return "-";
+  if (v === "RESCHEDULE_LEWAT") return "Reschedule Lewat";
+  return v.replace(/_/g, " ");
+};
 
 // --- Filter Client-Side ---
 const bandingkan = (a: string, b: string) => {
@@ -383,13 +438,22 @@ const fetchData = async () => {
           sub: filters.sub,
           startDate: filters.startDate,
           endDate: filters.endDate,
+          ...(isMonPlanning.value ? { page: planningPage.value, limit: planningLimit.value } : {}),
         },
       }
     );
-    rows.value = res.data.data.Rows;
-    counts.value = res.data.data.Counts;
-    pareto.value = res.data.data.Pareto ?? [];
-    hariIni.value = res.data.data.Hari;
+    const d = res.data.data;
+    rows.value = d.Rows;
+    counts.value = d.Counts;
+    pareto.value = d.Pareto ?? [];
+    hariIni.value = d.Hari;
+    if (isMonPlanning.value) {
+      groups.value = d.Groups ?? [];
+      totalGroups.value = d.TotalGroups ?? groups.value.length;
+    } else {
+      groups.value = [];
+      totalGroups.value = 0;
+    }
   } catch (error: unknown) {
     let msg = "Gagal mengambil data komitmen kirim.";
     if (axios.isAxiosError(error)) msg = error.response?.data?.message || msg;
@@ -399,48 +463,117 @@ const fetchData = async () => {
   }
 };
 
-// Ganti tab/sub-tab/periode -> muat ulang; filter kolom dibersihkan karena nilainya beda
 watch(
   () => [filters.tab, filters.sub, filters.startDate, filters.endDate],
   () => {
     columnFilters.value = {};
+    planningPage.value = 1;
     fetchData();
   }
 );
 
+const gantiHalaman = (p: number) => {
+  const target = Math.max(1, Math.min(p, totalPages.value));
+  if (target === planningPage.value) return;
+  planningPage.value = target;
+  fetchData();
+};
+
+const gantiLimit = () => {
+  planningPage.value = 1;
+  fetchData();
+};
+
 // --- Export Excel ---
-const exportExcel = () => {
-  if (filteredList.value.length === 0) {
-    toast.warning("Tidak ada data untuk diexport.");
-    return;
+const exportExcel = async () => {
+  try {
+    let data: Record<string, string | number>[];
+    if (isMonPlanning.value) {
+      let sumber = groups.value;
+      if (totalGroups.value > groups.value.length) {
+        const resAll = await api.get<{ success: boolean; data: BrowseResponse }>(
+          "/komitmen-kirim-kaosan/browse",
+          {
+            params: {
+              tab: filters.tab,
+              sub: filters.sub,
+              startDate: filters.startDate,
+              endDate: filters.endDate,
+            },
+          }
+        );
+        sumber = resAll.data.data.Groups ?? [];
+      }
+      if (!sumber.length) {
+        toast.warning("Tidak ada data untuk diexport.");
+        return;
+      }
+      data = sumber.flatMap((g) =>
+        g.Items.map((r) => ({
+          "Header Minggu": g.PjwNomor,
+          Periode: `${fmtTgl(g.PjwTgl1)} - ${fmtTgl(g.PjwTgl2)}`,
+          "Capaian Minggu (%)": g.PersenCapaian,
+          Nomor: r.Nomor,
+          Sumber: r.Sumber,
+          Nama: r.Nama ?? "",
+          "Tgl SO": fmtTgl(r.Tanggal),
+          Dateline: fmtTgl(r.Dateline),
+          "Tgl Planning": fmtTgl(r.TglPlanning),
+          "Tgl Reschedule": fmtTgl(r.TglReschedule),
+          "Qty Pesan": r.QtyPesan,
+          "Qty Jadi Awal": r.QtyJadiAwal ?? 0,
+          "Qty Jadi": r.QtyJadi,
+          Sisa: r.SisaKurang,
+          Rencana: r.Rencana,
+          "Selesai Minggu": r.QtySelesaiMinggu ?? 0,
+          "Capaian (%)": r.PersenCapaian ?? 0,
+          Status: metaStatus(r.Status)?.label ?? r.Status,
+          ...(filters.tab === "DC"
+            ? { "Stok Riil DC": r.StokRiilDc ?? 0, Pareto: r.Pareto ? "Ya" : "" }
+            : {}),
+        }))
+      );
+    } else {
+      if (filteredList.value.length === 0) {
+        toast.warning("Tidak ada data untuk diexport.");
+        return;
+      }
+      data = filteredList.value.map((r) => ({
+        Week: r.PjwNomor,
+        Nomor: r.Nomor,
+        Sumber: r.Sumber,
+        Nama: r.Nama ?? "",
+        "Tgl SO": fmtTgl(r.Tanggal),
+        "Tgl SPK": fmtTgl(r.TglSpk),
+        Dateline: fmtTgl(r.Dateline),
+        "Tgl Closed": fmtTgl(r.TglClosedSpk),
+        "Qty Pesan": r.QtyPesan,
+        Rencana: r.Rencana,
+        "Qty Jadi": r.QtyJadi,
+        Sisa: r.SisaKurang,
+        "Progres (%)": Number(r.persenJadi.toFixed(1)),
+        Planning: fmtTgl(r.TglPlanning),
+        Reschedule: fmtTgl(r.TglReschedule),
+        Status: metaStatus(r.Status)?.label ?? r.Status,
+        Konseling: r.konselingLabel,
+        "Alasan Konseling": formatAlasanKonseling(r.AlasanKonseling),
+        ...(filters.tab === "DC"
+          ? { "Stok Riil DC": r.StokRiilDc ?? 0, Pareto: r.Pareto ? "Ya" : "" }
+          : {}),
+      }));
+    }
+    const ws = XLSX.utils.json_to_sheet(data);
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, "Komitmen Kirim Kaosan");
+    XLSX.writeFile(
+      wb,
+      `Komitmen_Kirim_Kaosan_${filters.tab}_${filters.sub}_${format(new Date(), "yyyyMMdd")}.xlsx`
+    );
+  } catch (error: unknown) {
+    let msg = "Gagal export data.";
+    if (axios.isAxiosError(error)) msg = error.response?.data?.message || msg;
+    toast.error(msg);
   }
-  const data = filteredList.value.map((r) => ({
-    Week: r.PjwNomor,
-    Nomor: r.Nomor,
-    Sumber: r.Sumber,
-    Nama: r.Nama ?? "",
-    "Tgl SO": fmtTgl(r.Tanggal),
-    Dateline: fmtTgl(r.Dateline),
-    "Qty Pesan": r.QtyPesan,
-    Rencana: r.Rencana,
-    "Qty Jadi": r.QtyJadi,
-    Sisa: r.SisaKurang,
-    "Progres (%)": Number(r.persenJadi.toFixed(1)),
-    Planning: fmtTgl(r.TglPlanning),
-    Reschedule: fmtTgl(r.TglReschedule),
-    Status: metaStatus(r.Status)?.label ?? r.Status,
-    Konseling: r.konselingLabel,
-    ...(filters.tab === "DC"
-      ? { "Stok Riil DC": r.StokRiilDc ?? 0, Pareto: r.Pareto ? "Ya" : "" }
-      : {}),
-  }));
-  const ws = XLSX.utils.json_to_sheet(data);
-  const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, ws, "Komitmen Kirim Kaosan");
-  XLSX.writeFile(
-    wb,
-    `Komitmen_Kirim_Kaosan_${filters.tab}_${filters.sub}_${format(new Date(), "yyyyMMdd")}.xlsx`
-  );
 };
 
 onMounted(fetchData);
@@ -554,7 +687,172 @@ onMounted(fetchData);
       </div>
 
       <div class="table-container">
+        <template v-if="isMonPlanning">
+          <AppDataTable
+            v-model:expanded="expanded"
+            :headers="planningHeaders"
+            :items="groups"
+            :loading="loading"
+            item-value="PjwNomor"
+            density="compact"
+            class="desktop-table"
+            fixed-header
+            show-expand
+            :items-per-page="-1"
+            hide-default-footer
+          >
+            <template #[`item.data-table-expand`]="{ internalItem, toggleExpand, isExpanded }">
+              <v-btn
+                icon="mdi-chevron-down"
+                :class="{ 'rotate-180': isExpanded(internalItem) }"
+                size="x-small"
+                variant="text"
+                @click.stop="toggleExpand(internalItem)"
+              />
+            </template>
+            <template #[`item.PjwNomor`]="{ item }">
+              <div class="font-weight-bold">{{ item.PjwNomor }}</div>
+              <div class="text-caption text-grey">
+                {{ fmtTgl(item.PjwTgl1) }} - {{ fmtTgl(item.PjwTgl2) }}
+              </div>
+            </template>
+            <template #[`item.JumlahBerjalan`]="{ item }">
+              <span class="text-blue font-weight-bold">{{ fmtQty(item.JumlahBerjalan) }}</span>
+            </template>
+            <template #[`item.JumlahPerluReschedule`]="{ item }">
+              <span :class="item.JumlahPerluReschedule > 0 ? 'text-red font-weight-bold' : ''">
+                {{ fmtQty(item.JumlahPerluReschedule) }}
+              </span>
+            </template>
+            <template #[`item.TotalPesan`]="{ item }">{{ fmtQty(item.TotalPesan) }}</template>
+            <template #[`item.TotalRencana`]="{ item }">{{ fmtQty(item.TotalRencana) }}</template>
+            <template #[`item.TotalQtyJadiAwal`]="{ item }">{{
+              fmtQty(item.TotalQtyJadiAwal)
+            }}</template>
+            <template #[`item.TotalSelesaiMinggu`]="{ item }">{{
+              fmtQty(item.TotalSelesaiMinggu)
+            }}</template>
+            <template #[`item.TotalQtyJadi`]="{ item }">{{ fmtQty(item.TotalQtyJadi) }}</template>
+            <template #[`item.TotalSisa`]="{ item }">
+              <span :class="item.TotalSisa > 0 ? 'text-red font-weight-bold' : ''">
+                {{ fmtQty(item.TotalSisa) }}
+              </span>
+            </template>
+            <template #[`item.PersenCapaian`]="{ item }">
+              <v-progress-linear
+                :model-value="Math.min(Number(item.PersenCapaian) || 0, 100)"
+                :color="warnaPersen(Number(item.PersenCapaian) || 0)"
+                height="14"
+                rounded
+              >
+                <span class="persen-text">
+                  {{
+                    (Number(item.PersenCapaian) || 0).toLocaleString("id-ID", {
+                      maximumFractionDigits: 1,
+                    })
+                  }}%
+                </span>
+              </v-progress-linear>
+            </template>
+            <template #expanded-row="{ columns, item }">
+              <tr>
+                <td :colspan="columns.length" class="pa-0">
+                  <div class="detail-container">
+                    <table class="detail-plain">
+                      <thead>
+                        <tr>
+                          <th>Nomor</th>
+                          <th>Nama</th>
+                          <th class="tc">Tgl SO</th>
+                          <th class="tc">Dateline</th>
+                          <th class="tc">Planning</th>
+                          <th class="tc">Reschedule</th>
+                          <th class="tr">Qty Pesan</th>
+                          <th class="tr">Jadi Awal</th>
+                          <th class="tr">Qty Jadi</th>
+                          <th class="tr">Sisa</th>
+                          <th class="tr">Rencana</th>
+                          <th class="tr">Selesai Mgg</th>
+                          <th class="tc">Capaian</th>
+                          <th class="tc">Status</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        <tr v-for="r in item.Items" :key="r.PjwdId ?? r.Nomor">
+                          <td class="nw font-weight-bold">{{ r.Nomor }}</td>
+                          <td>{{ r.Nama }}</td>
+                          <td class="tc nw">{{ fmtTgl(r.Tanggal) }}</td>
+                          <td class="tc nw">{{ fmtTgl(r.Dateline) }}</td>
+                          <td class="tc nw">{{ fmtTgl(r.TglPlanning) }}</td>
+                          <td class="tc nw">{{ fmtTgl(r.TglReschedule) }}</td>
+                          <td class="tr nw">{{ fmtQty(r.QtyPesan) }}</td>
+                          <td class="tr nw">{{ fmtQty(r.QtyJadiAwal) }}</td>
+                          <td class="tr nw">{{ fmtQty(r.QtyJadi) }}</td>
+                          <td class="tr nw">{{ fmtQty(r.SisaKurang) }}</td>
+                          <td class="tr nw">{{ fmtQty(r.Rencana) }}</td>
+                          <td class="tr nw">{{ fmtQty(r.QtySelesaiMinggu) }}</td>
+                          <td class="tc nw">
+                            <v-chip
+                              size="x-small"
+                              :color="warnaPersen(Number(r.PersenCapaian) || 0)"
+                            >
+                              {{
+                                (Number(r.PersenCapaian) || 0).toLocaleString("id-ID", {
+                                  maximumFractionDigits: 1,
+                                })
+                              }}%
+                            </v-chip>
+                          </td>
+                          <td class="tc nw">
+                            <v-chip
+                              v-if="metaStatus(r.Status)"
+                              size="x-small"
+                              :color="metaStatus(r.Status)?.color"
+                              class="font-weight-bold"
+                            >
+                              {{ metaStatus(r.Status)?.label }}
+                            </v-chip>
+                          </td>
+                        </tr>
+                      </tbody>
+                    </table>
+                  </div>
+                </td>
+              </tr>
+            </template>
+            <template #bottom></template>
+          </AppDataTable>
+
+          <div class="planning-pagination">
+            <span>Total {{ totalGroups }} minggu</span>
+            <select v-model.number="planningLimit" class="page-select" @change="gantiLimit">
+              <option :value="5">5 / hal</option>
+              <option :value="10">10 / hal</option>
+              <option :value="20">20 / hal</option>
+              <option :value="50">50 / hal</option>
+            </select>
+            <v-btn
+              size="x-small"
+              variant="text"
+              :disabled="planningPage <= 1"
+              @click="gantiHalaman(planningPage - 1)"
+            >
+              Prev
+            </v-btn>
+            <span>Hal {{ planningPage }} / {{ totalPages }}</span>
+            <v-btn
+              size="x-small"
+              variant="text"
+              :disabled="planningPage >= totalPages"
+              @click="gantiHalaman(planningPage + 1)"
+            >
+              Next
+            </v-btn>
+          </div>
+        </template>
+
         <AppDataTable
+          v-else
           v-model:expanded="expanded"
           :headers="headers"
           :items="filteredList"
@@ -778,6 +1076,9 @@ onMounted(fetchData);
                       <span
                         >Jumlah Catatan: <b>{{ item.Konseling.JumlahCatatan }}</b></span
                       >
+                      <span v-if="item.AlasanKonseling">
+                        Alasan: <b>{{ formatAlasanKonseling(item.AlasanKonseling) }}</b>
+                      </span>
                     </div>
                   </div>
 
@@ -1093,5 +1394,49 @@ onMounted(fetchData);
 .filter-menu .custom-filter-item {
   color: #b71c1c;
   font-weight: 600;
+}
+.detail-plain {
+  width: 100%;
+  border-collapse: collapse;
+  background: #fff;
+  font-size: 11px;
+}
+.detail-plain th {
+  padding: 5px 8px;
+  background: #ffebee;
+  color: #b71c1c;
+  font-weight: 700;
+  text-align: left;
+  white-space: nowrap;
+}
+.detail-plain td {
+  padding: 4px 8px;
+  border-bottom: 1px solid #eee;
+}
+.tc {
+  text-align: center !important;
+}
+.tr {
+  text-align: right !important;
+}
+.nw {
+  white-space: nowrap;
+}
+.planning-pagination {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 6px 10px;
+  border-top: 1px solid rgba(183, 28, 28, 0.15);
+  background: #fff;
+  font-size: 11px;
+}
+.page-select {
+  border: 1px solid rgba(183, 28, 28, 0.3);
+  border-radius: 4px;
+  padding: 2px 6px;
+  font-size: 11px;
 }
 </style>
