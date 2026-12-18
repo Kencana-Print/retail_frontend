@@ -62,6 +62,7 @@ const loadItems = async ({ page, itemsPerPage }: { page: number; itemsPerPage: n
         term: search.value,
         cabang: props.cabang,
         customer: props.customer || undefined,
+        untukMinta: props.source === "minta-barang" ? "Y" : undefined,
         page: page,
         itemsPerPage: itemsPerPage,
       },

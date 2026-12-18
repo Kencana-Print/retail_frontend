@@ -54,6 +54,7 @@ interface Item {
   lunasi: boolean;
   keterangan: string;
   angsur: string;
+  locked?: boolean;
 }
 
 interface Customer {
@@ -172,14 +173,26 @@ const tableHeaders: DataTableHeader[] = [
 ];
 
 // --- Computed ---
+// Cabang KPR boleh menambah invoice pada setoran yang sudah diposting
+// (nominal, jenis, akun, customer, dan baris lama tetap terkunci).
+const isKprAppend = computed(() => isPosted.value && cabangUser.value === "KPR");
+
 const canEditForm = computed(
-  () => authStore.can(MENU_ID, requiredPermission.value) && !isPosted.value
+  () => authStore.can(MENU_ID, requiredPermission.value) && (!isPosted.value || isKprAppend.value)
 );
+
+const canAddRows = computed(() => !lockSoMode.value && (!isPosted.value || isKprAppend.value));
+
+const isRowLocked = (item: Item): boolean =>
+  isPosted.value && (!isKprAppend.value || !!item.locked);
 
 const validItems = computed(() => items.value.filter((i) => i.invoice && i.invoice.trim() !== ""));
 
 const overAllocatedCount = computed(
-  () => validItems.value.filter((item) => Number(item.bayar || 0) > Number(item.sisa || 0)).length
+  () =>
+    validItems.value.filter(
+      (item) => !item.locked && Number(item.bayar || 0) > Number(item.sisa || 0)
+    ).length
 );
 
 // --- Helpers ---
@@ -193,7 +206,7 @@ const moveCursorToEnd = (event: Event) => {
 };
 
 const getRowTextColor = (item: Item): string => {
-  if (!item.invoice) return "";
+  if (!item.invoice || item.locked) return "";
   if (Number(item.bayar || 0) > Number(item.sisa || 0)) return "row-warning-amber";
   if (Number(item.bayar || 0) > 0 && Number(item.bayar || 0) === Number(item.sisa || 0)) {
     return "row-paid-green";
@@ -365,8 +378,12 @@ const handleSave = () => {
     return toast.error("Sisa setoran tidak boleh minus. Periksa kembali alokasi pembayaran.");
 
   const today = format(new Date(), "yyyy-MM-dd");
-  if (header.tanggal !== today) {
+  if (!isKprAppend.value && header.tanggal !== today) {
     return toast.error(`Tanggal Setoran harus hari ini (${today}).`);
+  }
+
+  if (isKprAppend.value && !items.value.some((i) => i.invoice && !i.locked && i.bayar > 0)) {
+    return toast.error("Tambahkan minimal satu invoice baru dengan nominal Bayar.");
   }
 
   showConfirmation(
@@ -525,7 +542,7 @@ const onBkSelected = (bk: BiayaKirimLookupInvoice) => {
 };
 
 const handleInvoiceKeydown = (e: KeyboardEvent, index: number) => {
-  if (lockSoMode.value || isPosted.value) return;
+  if (!canAddRows.value || (items.value[index] && isRowLocked(items.value[index]))) return;
 
   switch (e.key) {
     case "F1":
@@ -534,7 +551,7 @@ const handleInvoiceKeydown = (e: KeyboardEvent, index: number) => {
       break;
     case "F2":
       e.preventDefault();
-      openBkSearch(index);
+      if (!isPosted.value) openBkSearch(index);
       break;
   }
 };
@@ -603,6 +620,8 @@ onMounted(() => {
           : "";
         header.nomorSo = data.header.nomorSo;
 
+        const kprAppend = !!data.header.isPosted && cabangUser.value === "KPR";
+
         items.value = data.items.map((item: Partial<Item>) => ({
           id: Date.now() + Math.random(),
           invoice: item.invoice || "",
@@ -612,17 +631,22 @@ onMounted(() => {
           nominal: item.nominal || 0,
           terbayar: item.terbayar || 0,
           sisa: item.sisa || 0,
-          bayar: 0,
-          tglBayar: format(new Date(), "yyyy-MM-dd"),
+          bayar: kprAppend ? Number(item.bayar || 0) : 0,
+          tglBayar: kprAppend
+            ? format(new Date(item.tglBayar || new Date()), "yyyy-MM-dd")
+            : format(new Date(), "yyyy-MM-dd"),
           lunasi: false,
           keterangan: item.keterangan || "",
           angsur: item.angsur || "",
+          locked: kprAppend,
         }));
         addNewRow();
         calculateTotals();
 
         isPosted.value = data.header.isPosted;
-        if (isPosted.value) {
+        if (isKprAppend.value) {
+          toast.info("Setoran sudah diposting. Anda hanya bisa menambahkan invoice baru.");
+        } else if (isPosted.value) {
           toast.warning("Data ini sudah di-posting oleh finance dan tidak bisa diubah.");
         }
         nextTick(() => {
@@ -955,7 +979,7 @@ watch(() => header.nominal, calculateTotals);
               </span>
             </div>
 
-            <div v-if="!lockSoMode && !isPosted" class="d-flex align-center ga-2">
+            <div v-if="canAddRows" class="d-flex align-center ga-2">
               <v-btn
                 size="x-small"
                 prepend-icon="mdi-file-document-outline"
@@ -965,6 +989,7 @@ watch(() => header.nominal, calculateTotals);
                 Cari Invoice (F1)
               </v-btn>
               <v-btn
+                v-if="!isPosted"
                 size="x-small"
                 prepend-icon="mdi-truck-delivery-outline"
                 class="btn-header-action"
@@ -1006,8 +1031,10 @@ watch(() => header.nominal, calculateTotals);
                       hide-details
                       placeholder="F1 Inv / F2 BK..."
                       class="cell-input"
-                      :append-inner-icon="!lockSoMode && !isPosted ? 'mdi-magnify' : undefined"
-                      :readonly="lockSoMode || isPosted"
+                      :append-inner-icon="
+                        !lockSoMode && !isRowLocked(item) ? 'mdi-magnify' : undefined
+                      "
+                      :readonly="lockSoMode || isRowLocked(item)"
                       @click:append-inner="openUnpaidInvoiceSearch(index)"
                       @keydown="handleInvoiceKeydown($event, index)"
                     />
@@ -1046,7 +1073,7 @@ watch(() => header.nominal, calculateTotals);
                       variant="underlined"
                       density="compact"
                       hide-details
-                      :readonly="isPosted"
+                      :readonly="isRowLocked(item)"
                       class="cell-input cell-input-num"
                       @focus="onItemBayarFocus(item, $event)"
                       @blur="focusedRowId = -1"
@@ -1064,7 +1091,7 @@ watch(() => header.nominal, calculateTotals);
                       hide-details
                       density="compact"
                       color="red-darken-4"
-                      :disabled="isPosted"
+                      :disabled="isRowLocked(item)"
                       class="d-inline-flex justify-center"
                       @change="handleLunasi(item)"
                     />
@@ -1078,7 +1105,7 @@ watch(() => header.nominal, calculateTotals);
                       variant="underlined"
                       density="compact"
                       hide-details
-                      :readonly="isPosted"
+                      :readonly="isRowLocked(item)"
                       class="cell-input"
                     />
                   </td>
@@ -1090,14 +1117,14 @@ watch(() => header.nominal, calculateTotals);
                       variant="underlined"
                       density="compact"
                       hide-details
-                      :readonly="isPosted"
+                      :readonly="isRowLocked(item)"
                       class="cell-input"
                     />
                   </td>
 
                   <td class="text-center">
                     <v-btn
-                      v-if="item.invoice && !lockSoMode && !isPosted"
+                      v-if="item.invoice && !lockSoMode && !isRowLocked(item)"
                       icon="mdi-delete-outline"
                       size="x-small"
                       variant="text"

@@ -138,6 +138,11 @@ const jumlahBaris = computed(() => items.value.filter((item) => item.kode).lengt
 const isQtyMelebihi = (item: Item) =>
   isKpr.value && !isEditMode.value && (Number(item.jumlah) || 0) > (Number(item.mino) || 0);
 
+// Batas per dokumen. KPR ikut batas ini untuk dokumen baru (SO besar dipecah ke beberapa dokumen);
+// dokumen KPR lama yang sudah lebih dari 120 tetap boleh diubah, validasinya ada di server.
+const MAKS_QTY = 120;
+const batasBerlaku = computed(() => !isKpr.value || !isEditMode.value);
+
 const initialHeaderState: FormHeader = {
   nomor: "",
   tanggal: format(new Date(), "yyyy-MM-dd"),
@@ -411,9 +416,13 @@ const save = () => {
     return;
   }
 
-  // 4. Validasi Batas Maksimal (Hanya untuk non-KPR)
-  if (!isKpr.value && totalQty > 120) {
-    toast.error(`Total permintaan melebihi batas 120 pcs. (Total saat ini: ${totalQty})`);
+  // 4. Validasi Batas Maksimal per dokumen
+  if (batasBerlaku.value && totalQty > MAKS_QTY) {
+    toast.error(
+      isKpr.value
+        ? `Total permintaan ${totalQty} pcs melebihi batas ${MAKS_QTY} pcs per dokumen. Kurangi qty, sisa SO diminta di dokumen berikutnya.`
+        : `Total permintaan melebihi batas ${MAKS_QTY} pcs. (Total saat ini: ${totalQty})`
+    );
     return;
   }
 
@@ -849,8 +858,11 @@ const loadFromAutomasi = async (ids: string[]) => {
                 >
                 <span class="footer-sep">|</span>
                 <span>Total Qty:</span>
-                <span class="qty-total" :class="{ 'qty-over': !isKpr && grandTotalQty > 120 }">
-                  {{ grandTotalQty }} / {{ isKpr ? "Tanpa batas" : "120" }}
+                <span
+                  class="qty-total"
+                  :class="{ 'qty-over': batasBerlaku && grandTotalQty > MAKS_QTY }"
+                >
+                  {{ grandTotalQty }} / {{ MAKS_QTY }}
                 </span>
               </div>
             </template>
@@ -864,6 +876,7 @@ const loadFromAutomasi = async (ids: string[]) => {
       :cabang="authStore.user?.cabang || ''"
       @close="isSoSearchVisible = false"
       @selected="onSoSelected"
+      source="minta-barang"
     />
     <CustomerSearchModal
       v-if="isCustomerSearchVisible"
