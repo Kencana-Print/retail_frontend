@@ -91,6 +91,8 @@ interface KomitmenRow {
   PersenCapaian?: number;
   AlasanKonseling?: string | null;
   BisaAjukanClose?: boolean;
+  AsalStoreKode?: string | null;
+  AsalStoreNama?: string | null;
   [key: string]: unknown;
 }
 
@@ -224,14 +226,24 @@ const kolomDc: DataTableHeader[] = [
   { title: "Stok Riil DC", key: "StokRiilDc", align: "end", width: 100 },
   { title: "Pareto", key: "Pareto", align: "center", width: 80 },
 ];
-const headers = ref<DataTableHeader[]>([...baseHeaders, ...kolomDc]);
+const kolomRetail: DataTableHeader[] = [{ title: "Asal Store", key: "AsalStoreNama", width: 160 }];
+
+const susunanHeaders = (t: TabAsal): DataTableHeader[] => {
+  if (t === "DC") return [...baseHeaders, ...kolomDc];
+  const idxNama = baseHeaders.findIndex((h) => h.key === "Nama");
+  return [...baseHeaders.slice(0, idxNama + 1), ...kolomRetail, ...baseHeaders.slice(idxNama + 1)];
+};
+
+const headers = ref<DataTableHeader[]>(susunanHeaders(filters.tab));
 
 watch(
   () => filters.tab,
   (t) => {
     const lebar = new Map(headers.value.map((h) => [h.key, h.width]));
-    const susunan = t === "DC" ? [...baseHeaders, ...kolomDc] : [...baseHeaders];
-    headers.value = susunan.map((h) => ({ ...h, width: lebar.get(h.key) ?? h.width }));
+    headers.value = susunanHeaders(t).map((h) => ({
+      ...h,
+      width: lebar.get(h.key) ?? h.width,
+    }));
   }
 );
 
@@ -288,6 +300,7 @@ const tableRows = computed<TableRow[]>(() =>
       ...r,
       persenJadi: persenJadi(r),
       konselingLabel: labelKonseling(r),
+      AsalStoreNama: r.AsalStoreNama || r.AsalStoreKode || "",
     })
   )
 );
@@ -518,6 +531,9 @@ const exportExcel = async () => {
           Nomor: r.Nomor,
           Sumber: r.Sumber,
           Nama: r.Nama ?? "",
+          ...(filters.tab === "RETAIL"
+            ? { "Asal Store": r.AsalStoreNama || r.AsalStoreKode || "" }
+            : {}),
           "Tgl SO": fmtTgl(r.Tanggal),
           Dateline: fmtTgl(r.Dateline),
           "Tgl Planning": fmtTgl(r.TglPlanning),
@@ -545,6 +561,9 @@ const exportExcel = async () => {
         Nomor: r.Nomor,
         Sumber: r.Sumber,
         Nama: r.Nama ?? "",
+        ...(filters.tab === "RETAIL"
+          ? { "Asal Store": r.AsalStoreNama || r.AsalStoreKode || "" }
+          : {}),
         "Tgl SO": fmtTgl(r.Tanggal),
         "Tgl SPK": fmtTgl(r.TglSpk),
         Dateline: fmtTgl(r.Dateline),
@@ -774,6 +793,7 @@ onMounted(fetchData);
                         <tr>
                           <th>Nomor</th>
                           <th>Nama</th>
+                          <th v-if="filters.tab === 'RETAIL'">Asal Store</th>
                           <th class="tc">Tgl SO</th>
                           <th class="tc">Dateline</th>
                           <th class="tc">Planning</th>
@@ -792,6 +812,13 @@ onMounted(fetchData);
                         <tr v-for="r in item.Items" :key="r.PjwdId ?? r.Nomor">
                           <td class="nw font-weight-bold">{{ r.Nomor }}</td>
                           <td>{{ r.Nama }}</td>
+                          <td
+                            v-if="filters.tab === 'RETAIL'"
+                            class="nw"
+                            :title="r.AsalStoreKode || ''"
+                          >
+                            {{ r.AsalStoreNama || r.AsalStoreKode || "-" }}
+                          </td>
                           <td class="tc nw">{{ fmtTgl(r.Tanggal) }}</td>
                           <td class="tc nw">{{ fmtTgl(r.Dateline) }}</td>
                           <td class="tc nw">{{ fmtTgl(r.TglPlanning) }}</td>
@@ -975,6 +1002,11 @@ onMounted(fetchData);
             <v-chip v-if="item.Sumber === 'SPK'" size="x-small" class="ms-1" variant="tonal"
               >SPK</v-chip
             >
+          </template>
+          <template #[`item.AsalStoreNama`]="{ item }">
+            <span :title="item.AsalStoreKode || ''">
+              {{ item.AsalStoreNama || "-" }}
+            </span>
           </template>
 
           <template #[`item.Tanggal`]="{ item }">{{ fmtTgl(item.Tanggal) }}</template>
