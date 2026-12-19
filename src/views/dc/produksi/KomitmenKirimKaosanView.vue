@@ -33,7 +33,8 @@ type StatusKomitmen =
   | "BERJALAN"
   | "PERLU_RESCHEDULE"
   | "KONSELING"
-  | "SO_LAMA";
+  | "SO_LAMA"
+  | "DI_RESCHEDULE";
 type StatusProgres = "BELUM_MULAI" | "SEBAGIAN" | "SELESAI";
 
 interface KonselingInfo {
@@ -93,6 +94,12 @@ interface KomitmenRow {
   BisaAjukanClose?: boolean;
   AsalStoreKode?: string | null;
   AsalStoreNama?: string | null;
+  RowKey: string;
+  IsRescheduleKeluar?: boolean;
+  HeaderTujuan?: string | null;
+  PjwTgl1Tujuan?: string | null;
+  PjwTgl2Tujuan?: string | null;
+  AlasanReschedule?: string | null;
   [key: string]: unknown;
 }
 
@@ -122,6 +129,7 @@ interface PlanningGroup {
   TotalQtyJadi: number;
   TotalSisa: number;
   PersenCapaian: number;
+  JumlahDiReschedule: number;
   Items: KomitmenRow[];
 }
 
@@ -214,6 +222,7 @@ const planningHeaders: DataTableHeader[] = [
   { title: "Berjalan", key: "JumlahBerjalan", align: "center", width: 85 },
   { title: "Perlu Resch.", key: "JumlahPerluReschedule", align: "center", width: 95 },
   { title: "Selesai", key: "JumlahSelesai", align: "center", width: 80 },
+  { title: "Di-Resch.", key: "JumlahDiReschedule", align: "center", width: 85 },
   { title: "Total Pesan", key: "TotalPesan", align: "end", width: 95 },
   { title: "Target Minggu", key: "TotalRencana", align: "end", width: 105 },
   { title: "Jadi Awal", key: "TotalQtyJadiAwal", align: "end", width: 90 },
@@ -267,6 +276,7 @@ const STATUS_META: Record<StatusKomitmen, { label: string; color: string }> = {
   PERLU_RESCHEDULE: { label: "Perlu Reschedule", color: "red" },
   KONSELING: { label: "Konseling", color: "purple" },
   SO_LAMA: { label: "SO Lama", color: "brown" },
+  DI_RESCHEDULE: { label: "Di-Reschedule", color: "deep-purple" },
 };
 const metaStatus = (s: unknown) =>
   typeof s === "string" && s in STATUS_META ? STATUS_META[s as StatusKomitmen] : null;
@@ -549,6 +559,13 @@ const exportExcel = async () => {
           ...(filters.tab === "DC"
             ? { "Stok Riil DC": r.StokRiilDc ?? 0, Pareto: r.Pareto ? "Ya" : "" }
             : {}),
+          "Pindah Ke":
+            r.IsRescheduleKeluar && r.PjwTgl1Tujuan
+              ? `${r.HeaderTujuan ? r.HeaderTujuan + " | " : ""}${fmtTgl(
+                  r.PjwTgl1Tujuan
+                )} - ${fmtTgl(r.PjwTgl2Tujuan)}`
+              : "",
+          "Alasan Reschedule": r.AlasanReschedule ?? "",
         }))
       );
     } else {
@@ -581,6 +598,13 @@ const exportExcel = async () => {
         ...(filters.tab === "DC"
           ? { "Stok Riil DC": r.StokRiilDc ?? 0, Pareto: r.Pareto ? "Ya" : "" }
           : {}),
+        "Pindah Ke":
+          r.IsRescheduleKeluar && r.PjwTgl1Tujuan
+            ? `${r.HeaderTujuan ? r.HeaderTujuan + " | " : ""}${fmtTgl(r.PjwTgl1Tujuan)} - ${fmtTgl(
+                r.PjwTgl2Tujuan
+              )}`
+            : "",
+        "Alasan Reschedule": r.AlasanReschedule ?? "",
       }));
     }
     const ws = XLSX.utils.json_to_sheet(data);
@@ -635,7 +659,7 @@ onMounted(fetchData);
         />
 
         <span v-if="isMonPlanning" class="text-caption text-grey font-italic">
-          Periode memfilter SO Selesai (aktif tetap tampil)
+          Periode memfilter SO Selesai & Di-Reschedule (aktif tetap tampil)
         </span>
 
         <v-spacer />
@@ -645,6 +669,9 @@ onMounted(fetchData);
           <div><v-icon color="blue" icon="mdi-square-rounded" size="small" /> Berjalan</div>
           <div><v-icon color="purple" icon="mdi-square-rounded" size="small" /> Konseling</div>
           <div><v-icon color="green" icon="mdi-square-rounded" size="small" /> Selesai</div>
+          <div>
+            <v-icon color="deep-purple" icon="mdi-square-rounded" size="small" /> Di-Reschedule
+          </div>
         </div>
 
         <v-btn
@@ -718,7 +745,7 @@ onMounted(fetchData);
             :headers="planningHeaders"
             :items="groups"
             :loading="loading"
-            item-value="PjwNomor"
+            item-value="RowKey"
             density="compact"
             class="desktop-table"
             fixed-header
@@ -784,6 +811,11 @@ onMounted(fetchData);
                 </span>
               </v-progress-linear>
             </template>
+            <template #[`item.JumlahDiReschedule`]="{ item }">
+              <span :class="item.JumlahDiReschedule > 0 ? 'text-deep-purple font-weight-bold' : ''">
+                {{ fmtQty(item.JumlahDiReschedule) }}
+              </span>
+            </template>
             <template #expanded-row="{ columns, item }">
               <tr>
                 <td :colspan="columns.length" class="pa-0">
@@ -809,7 +841,11 @@ onMounted(fetchData);
                         </tr>
                       </thead>
                       <tbody>
-                        <tr v-for="r in item.Items" :key="r.PjwdId ?? r.Nomor">
+                        <tr
+                          v-for="r in item.Items"
+                          :key="r.RowKey"
+                          :class="{ 'row-di-reschedule': r.Status === 'DI_RESCHEDULE' }"
+                        >
                           <td class="nw font-weight-bold">{{ r.Nomor }}</td>
                           <td>{{ r.Nama }}</td>
                           <td
@@ -847,9 +883,25 @@ onMounted(fetchData);
                               size="x-small"
                               :color="metaStatus(r.Status)?.color"
                               class="font-weight-bold"
+                              :title="
+                                r.IsRescheduleKeluar
+                                  ? `Pindah ke ${r.HeaderTujuan || '-'} (${fmtTgl(
+                                      r.PjwTgl1Tujuan
+                                    )} - ${fmtTgl(r.PjwTgl2Tujuan)})${
+                                      r.AlasanReschedule ? ' — ' + r.AlasanReschedule : ''
+                                    }`
+                                  : ''
+                              "
                             >
                               {{ metaStatus(r.Status)?.label }}
                             </v-chip>
+                            <div
+                              v-if="r.IsRescheduleKeluar && r.PjwTgl1Tujuan"
+                              class="text-caption text-grey"
+                              style="font-size: 10px"
+                            >
+                              → {{ fmtTgl(r.PjwTgl1Tujuan) }} - {{ fmtTgl(r.PjwTgl2Tujuan) }}
+                            </div>
                           </td>
                         </tr>
                       </tbody>
@@ -1455,6 +1507,9 @@ onMounted(fetchData);
 .detail-plain td {
   padding: 4px 8px;
   border-bottom: 1px solid #eee;
+}
+.detail-plain tr.row-di-reschedule > td {
+  background: #f3e5f5;
 }
 .tc {
   text-align: center !important;
