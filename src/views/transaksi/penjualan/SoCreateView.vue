@@ -382,10 +382,13 @@ const allVerified = computed(() => {
 //   return items.value.some((item) => (item.scannedQty || 0) > 0);
 // });
 const adaBarangSiapTagih = computed(() => {
-  const baris = items.value.filter((i) => i.kode && !i.isJasa);
+  const semuaBaris = items.value.filter((i) => i.kode);
+  if (semuaBaris.length === 0) return false;
+
+  const baris = semuaBaris.filter((i) => !i.isJasa);
   const barangStok = baris.filter((i) => i.kode !== "CUSTOM" && !i.isCustomOrder && !i.noSoDtf);
-  // SO tanpa barang stok sama sekali: jangan diblok di client, biar server yang menilai
-  if (barangStok.length === 0) return baris.length > 0;
+  // SO tanpa barang stok (hanya jasa/file design/custom/SO DTF): jangan diblok di client
+  if (barangStok.length === 0) return true;
   return barangStok.some((i) => i.isMutated === true);
 });
 const isLoading = ref(true);
@@ -3760,14 +3763,17 @@ const autoReadyJasa = () => {
     const kodeUp = item.kode?.toUpperCase() || "";
     const namaUp = item.nama?.toUpperCase() || "";
 
-    // 1. Deteksi apakah ini item Jasa/Ongkir
+    // 1. Deteksi apakah ini item Jasa/Ongkir/File Design
     const isJasaMurni =
       item.isJasa ||
       isKodeSample(item.kode) ||
       kodeUp.startsWith("JASA") ||
       kodeUp.startsWith("JS") ||
+      kodeUp.includes("FILE") ||
       namaUp.includes("JASA") ||
-      namaUp.includes("ONGKIR");
+      namaUp.includes("ONGKIR") ||
+      namaUp.includes("FILE") ||
+      namaUp.includes("DESAIN");
 
     if (isJasaMurni && item.kode) {
       // [PENTING] Set flag isJasa agar diabaikan filter allMutated
