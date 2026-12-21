@@ -178,6 +178,7 @@ const soPrefill = ref<{
   jumlah: number;
   custKaosanNama: string;
   matchedSales: { sal_kode: string; sal_nama: string } | null;
+  salesOptions: { sal_kode: string; sal_nama: string }[];
   kepentinganOptions: string[];
   keteranganProduksi: string;
   namaSoPreview: string;
@@ -1120,20 +1121,22 @@ onBeforeRouteLeave((to, from, next) => {
             ></v-text-field>
           </div>
 
-          <v-text-field
+          <v-autocomplete
             v-model="soForm.salesKode"
-            label="Kode Sales"
-            readonly
+            :items="soPrefill.salesOptions"
+            item-title="sal_nama"
+            item-value="sal_kode"
+            label="Sales"
             :hint="
               soPrefill.matchedSales
                 ? `Terdeteksi: ${soPrefill.matchedSales.sal_nama}`
-                : 'Sales tidak ditemukan otomatis — perbaiki data nama SC Master Sales.'
+                : 'Sales tidak terdeteksi otomatis — pilih dari daftar.'
             "
             persistent-hint
+            no-data-text="Sales tidak ditemukan"
             variant="outlined"
             density="compact"
-            :color="soPrefill.matchedSales ? undefined : 'error'"
-          ></v-text-field>
+          ></v-autocomplete>
 
           <v-textarea
             v-model="soForm.keteranganProduksi"
@@ -1154,7 +1157,7 @@ onBeforeRouteLeave((to, from, next) => {
             color="success"
             variant="flat"
             :loading="isGeneratingSo"
-            :disabled="!soPrefill?.matchedSales"
+            :disabled="!soForm.salesKode"
             @click="submitGenerateSo"
           >
             Generate SO
