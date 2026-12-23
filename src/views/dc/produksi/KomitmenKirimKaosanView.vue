@@ -100,6 +100,8 @@ interface KomitmenRow {
   PjwTgl1Tujuan?: string | null;
   PjwTgl2Tujuan?: string | null;
   AlasanReschedule?: string | null;
+  StatusBahan?: string | null;
+  EstimasiKedatangan?: string | null;
   [key: string]: unknown;
 }
 
@@ -130,6 +132,10 @@ interface PlanningGroup {
   TotalSisa: number;
   PersenCapaian: number;
   JumlahDiReschedule: number;
+  KapasitasMenit?: number | null;
+  BebanMenit?: number | null;
+  KapasitasPersen?: number | null;
+  KapasitasTanpaSmv?: number;
   Items: KomitmenRow[];
 }
 
@@ -212,6 +218,7 @@ const baseHeaders: DataTableHeader[] = [
   { title: "Progres", key: "persenJadi", align: "center", width: 130 },
   { title: "Planning", key: "TglPlanning", width: 100 },
   { title: "Reschedule", key: "TglReschedule", width: 100 },
+  { title: "Status Bahan", key: "StatusBahan", align: "center", width: 150 },
   { title: "Status", key: "Status", align: "center", width: 150 },
   { title: "Konseling", key: "konselingLabel", align: "center", width: 150 },
 ];
@@ -230,6 +237,9 @@ const planningHeaders: DataTableHeader[] = [
   { title: "Total Jadi", key: "TotalQtyJadi", align: "end", width: 95 },
   { title: "Total Sisa", key: "TotalSisa", align: "end", width: 90 },
   { title: "Capaian", key: "PersenCapaian", align: "center", width: 120 },
+  { title: "Kapasitas (mnt)", key: "KapasitasMenit", align: "end", width: 110 },
+  { title: "Beban (mnt)", key: "BebanMenit", align: "end", width: 105 },
+  { title: "% Kapasitas", key: "KapasitasPersen", align: "center", width: 110 },
 ];
 const kolomDc: DataTableHeader[] = [
   { title: "Stok Riil DC", key: "StokRiilDc", align: "end", width: 100 },
@@ -317,6 +327,33 @@ const tableRows = computed<TableRow[]>(() =>
 
 const warnaPersen = (p: number) =>
   p >= 100 ? "green" : p >= 70 ? "orange" : p > 0 ? "blue" : "grey";
+
+const warnaStatusBahan = (s?: string | null): string => {
+  switch (s) {
+    case "Ready":
+    case "Sudah realisasi":
+      return "green";
+    case "Realisasi sebagian":
+      return "teal";
+    case "PO":
+      return "blue";
+    case "Diminta":
+      return "orange";
+    case "Non Bahan":
+      return "grey";
+    case "MKB belum dibuat":
+      return "red";
+    default:
+      return "amber";
+  }
+};
+
+const warnaKapasitas = (p: number): string => (p > 100 ? "red" : p > 90 ? "orange" : "green");
+
+const fmtMenit = (v?: number | null): string =>
+  v === null || v === undefined
+    ? "-"
+    : Number(v).toLocaleString("id-ID", { maximumFractionDigits: 0 });
 
 const formatAlasanKonseling = (v?: string | null) => {
   if (!v) return "-";
@@ -538,6 +575,9 @@ const exportExcel = async () => {
           "Header Minggu": g.PjwNomor,
           Periode: `${fmtTgl(g.PjwTgl1)} - ${fmtTgl(g.PjwTgl2)}`,
           "Capaian Minggu (%)": g.PersenCapaian,
+          "Kapasitas Minggu (mnt)": g.KapasitasMenit ?? "",
+          "Beban Minggu (mnt)": g.BebanMenit ?? "",
+          "Kapasitas Terpakai (%)": g.KapasitasPersen ?? "",
           Nomor: r.Nomor,
           Sumber: r.Sumber,
           Nama: r.Nama ?? "",
@@ -555,6 +595,7 @@ const exportExcel = async () => {
           Rencana: r.Rencana,
           "Selesai Minggu": r.QtySelesaiMinggu ?? 0,
           "Capaian (%)": r.PersenCapaian ?? 0,
+          "Status Bahan": r.IsRescheduleKeluar ? "" : r.StatusBahan ?? "",
           Status: metaStatus(r.Status)?.label ?? r.Status,
           ...(filters.tab === "DC"
             ? { "Stok Riil DC": r.StokRiilDc ?? 0, Pareto: r.Pareto ? "Ya" : "" }
@@ -592,6 +633,7 @@ const exportExcel = async () => {
         "Progres (%)": Number(r.persenJadi.toFixed(1)),
         Planning: fmtTgl(r.TglPlanning),
         Reschedule: fmtTgl(r.TglReschedule),
+        "Status Bahan": r.IsRescheduleKeluar ? "" : r.StatusBahan ?? "",
         Status: metaStatus(r.Status)?.label ?? r.Status,
         Konseling: r.konselingLabel,
         "Alasan Konseling": formatAlasanKonseling(r.AlasanKonseling),
@@ -745,7 +787,7 @@ onMounted(fetchData);
             :headers="planningHeaders"
             :items="groups"
             :loading="loading"
-            item-value="RowKey"
+            item-value="PjwNomor"
             density="compact"
             class="desktop-table"
             fixed-header
@@ -811,6 +853,40 @@ onMounted(fetchData);
                 </span>
               </v-progress-linear>
             </template>
+            <template #[`item.KapasitasMenit`]="{ item }">
+              {{ fmtMenit(item.KapasitasMenit) }}
+            </template>
+            <template #[`item.BebanMenit`]="{ item }">
+              <span
+                :title="'Gabungan tab Retail + DC, rencana × SMV Kaosan. Termasuk baris yang di-reschedule keluar (tetap dihitung di minggu asal). Tidak sebanding dengan Target Minggu.'"
+              >
+                {{ fmtMenit(item.BebanMenit) }}
+              </span>
+              <span
+                v-if="Number(item.KapasitasTanpaSmv) > 0"
+                class="text-red"
+                :title="`${fmtQty(
+                  item.KapasitasTanpaSmv
+                )} pcs belum punya SMV, tidak ikut dihitung`"
+              >
+                *
+              </span>
+            </template>
+            <template #[`item.KapasitasPersen`]="{ item }">
+              <v-chip
+                v-if="item.KapasitasPersen !== null && item.KapasitasPersen !== undefined"
+                size="x-small"
+                class="font-weight-bold"
+                :color="warnaKapasitas(Number(item.KapasitasPersen))"
+              >
+                {{
+                  Number(item.KapasitasPersen).toLocaleString("id-ID", {
+                    maximumFractionDigits: 1,
+                  })
+                }}%
+              </v-chip>
+              <span v-else>-</span>
+            </template>
             <template #[`item.JumlahDiReschedule`]="{ item }">
               <span :class="item.JumlahDiReschedule > 0 ? 'text-deep-purple font-weight-bold' : ''">
                 {{ fmtQty(item.JumlahDiReschedule) }}
@@ -837,6 +913,7 @@ onMounted(fetchData);
                           <th class="tr">Rencana</th>
                           <th class="tr">Selesai Mgg</th>
                           <th class="tc">Capaian</th>
+                          <th class="tc">Status Bahan</th>
                           <th class="tc">Status</th>
                         </tr>
                       </thead>
@@ -876,6 +953,21 @@ onMounted(fetchData);
                                 })
                               }}%
                             </v-chip>
+                          </td>
+                          <td class="tc nw">
+                            <v-chip
+                              v-if="r.StatusBahan && !r.IsRescheduleKeluar"
+                              size="x-small"
+                              :color="warnaStatusBahan(r.StatusBahan)"
+                              :title="
+                                r.EstimasiKedatangan
+                                  ? `Estimasi kedatangan: ${fmtTgl(r.EstimasiKedatangan)}`
+                                  : ''
+                              "
+                            >
+                              {{ r.StatusBahan }}
+                            </v-chip>
+                            <span v-else>-</span>
                           </td>
                           <td class="tc nw">
                             <v-chip
@@ -947,7 +1039,7 @@ onMounted(fetchData);
           :headers="headers"
           :items="filteredList"
           :loading="loading"
-          item-value="PjwdId"
+          item-value="RowKey"
           density="compact"
           class="desktop-table"
           fixed-header
@@ -1085,6 +1177,22 @@ onMounted(fetchData);
                 {{ item.persenJadi.toLocaleString("id-ID", { maximumFractionDigits: 1 }) }}%
               </span>
             </v-progress-linear>
+          </template>
+
+          <template #[`item.StatusBahan`]="{ item }">
+            <v-chip
+              v-if="item.StatusBahan && !item.IsRescheduleKeluar"
+              size="x-small"
+              :color="warnaStatusBahan(item.StatusBahan)"
+              :title="
+                item.EstimasiKedatangan
+                  ? `Estimasi kedatangan: ${fmtTgl(item.EstimasiKedatangan)}`
+                  : ''
+              "
+            >
+              {{ item.StatusBahan }}
+            </v-chip>
+            <span v-else>-</span>
           </template>
 
           <template #[`item.Status`]="{ item }">
