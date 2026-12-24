@@ -6,7 +6,6 @@ import LogoKaosan from "@/assets/logo.png";
 import SiteFooter from "@/components/SiteFooter.vue";
 import ProductPlaceholder from "@/components/ProductPlaceholder.vue";
 import EmptyShelf from "@/components/EmptyShelf.vue";
-import { PAMERAN_KODE } from "@/composables/useKiosk";
 import { MAX_QTY, useCartStore, type CartLineInput } from "@/stores/cartStore";
 import { PREMIUM_FABRICS } from "@/data/premiumFabrics";
 
@@ -123,7 +122,7 @@ const fetchStores = async () => {
   storeError.value = false;
   try {
     const { data } = await api.get<StoreItem[]>("/so/public/stores");
-    stores.value = data.filter((s) => s.kode !== PAMERAN_KODE); // pameran punya halaman sendiri
+    stores.value = data;
   } catch {
     storeError.value = true;
   } finally {
