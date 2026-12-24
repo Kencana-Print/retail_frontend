@@ -534,7 +534,12 @@ const fetchTrackingData = async () => {
       const allSpkDone =
         spkGroups.length > 0 && spkGroups.every((l) => l.status === "Produksi Selesai");
 
-      if (allSpkDone) {
+      // Placeholder "menunggu" hanya relevan kalau pesanan belum diinvoice/diambil/ditutup
+      const sudahSelesai = data.milestones.some(
+        (m: Milestone) => m.kode === "SELESAI" && m.isActive
+      );
+
+      if (allSpkDone && !sudahSelesai) {
         logs.value.unshift({
           id: -1,
           waktu: "Berjalan",
