@@ -10,7 +10,7 @@ import api from "@/services/api";
 import { formatRupiah } from "@/utils/formatRupiah";
 import axios from "axios";
 import InvoiceSearchModal from "@/components/lookup/InvoiceSearchModal.vue";
-import MutasiKirimSearchModal from "@/components/lookup/MutasiKirimSearchModal.vue";
+import MutasiTerimaSearchModal from "@/components/lookup/MutasiTerimaSearchModal.vue";
 
 const router = useRouter();
 const route = useRoute();
@@ -25,7 +25,7 @@ interface PettyCashFile {
   isPdf: boolean;
 }
 
-type RefJenis = "INVOICE" | "MUTASI_KIRIM";
+type RefJenis = "INVOICE" | "MUTASI_KIRIM" | "MUTASI_TERIMA";
 
 interface PettyCashItem {
   id: number;
@@ -376,10 +376,15 @@ const showPreview = (fileData: PettyCashFile) => {
 // --- Referensi pengiriman (invoice / mutasi kirim) ---
 const isPengiriman = (item: PettyCashItem) => item.kategori.toUpperCase().includes("PENGIRIMAN");
 
+const REF_JENIS_LABEL: Record<RefJenis, string> = {
+  INVOICE: "Invoice",
+  MUTASI_KIRIM: "Mutasi Kirim",
+  MUTASI_TERIMA: "Mutasi Terima",
+};
+
 const refLabel = (item: PettyCashItem) => {
   if (!item.ref_jenis || !item.ref_nomor) return "";
-  const jenis = item.ref_jenis === "INVOICE" ? "Invoice" : "Mutasi Kirim";
-  return `${jenis}: ${item.ref_nomor}`;
+  return `${REF_JENIS_LABEL[item.ref_jenis]}: ${item.ref_nomor}`;
 };
 
 const clearRef = (item: PettyCashItem) => {
@@ -418,7 +423,7 @@ const onInvoiceSelected = (inv: { Nomor: string }) => {
 const onMutasiSelected = (mutasi: { nomor: string }) => {
   const target = lookupTarget.value;
   if (!target) return;
-  target.ref_jenis = "MUTASI_KIRIM";
+  target.ref_jenis = "MUTASI_TERIMA";
   target.ref_nomor = mutasi.nomor;
 };
 
@@ -430,7 +435,7 @@ const getRowErrors = (item: PettyCashItem): RowErrors => {
   if (!(Number(item.nominal) > 0)) errors.nominal = "Nominal harus lebih dari 0";
   if (isPengiriman(item)) {
     if (!(item.no_transaksi || "").trim()) errors.resi = "No Transaksi / Resi wajib diisi";
-    if (!item.ref_jenis || !item.ref_nomor) errors.ref = "Pilih invoice atau mutasi kirim";
+    if (!item.ref_jenis || !item.ref_nomor) errors.ref = "Pilih invoice atau mutasi terima";
   }
   return errors;
 };
@@ -650,7 +655,9 @@ const loadData = async (nomor: string) => {
         keterangan: d.pcd_keterangan,
         no_transaksi: d.pcd_no_transaksi || d.no_transaksi || "",
         ref_jenis:
-          d.pcd_ref_jenis === "INVOICE" || d.pcd_ref_jenis === "MUTASI_KIRIM"
+          d.pcd_ref_jenis === "INVOICE" ||
+          d.pcd_ref_jenis === "MUTASI_KIRIM" ||
+          d.pcd_ref_jenis === "MUTASI_TERIMA"
             ? d.pcd_ref_jenis
             : null,
         ref_nomor: d.pcd_ref_nomor || "",
@@ -956,7 +963,7 @@ onBeforeUnmount(() => {
 
                         <div>
                           <label class="sub-label" :for="`ref-${index}`"
-                            >Referensi invoice / mutasi kirim</label
+                            >Referensi invoice / mutasi terima</label
                           >
                           <div class="ref-row">
                             <input
@@ -985,7 +992,7 @@ onBeforeUnmount(() => {
                               color="primary"
                               class="text-none"
                               @click="openMutasiLookup(item)"
-                              >Mutasi</v-btn
+                              >Mutasi Terima</v-btn
                             >
                             <v-btn
                               v-if="item.ref_nomor"
@@ -1120,7 +1127,7 @@ onBeforeUnmount(() => {
       @close="closeLookup"
       @invoice-selected="onInvoiceSelected"
     />
-    <MutasiKirimSearchModal
+    <MutasiTerimaSearchModal
       v-if="showMutasiLookup"
       @close="closeLookup"
       @mutasi-selected="onMutasiSelected"

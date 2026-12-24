@@ -6,28 +6,30 @@ import { format, parseISO } from "date-fns";
 import type { AxiosError } from "axios";
 import type { DataTableHeader } from "vuetify";
 
-interface MutasiKirimLookup {
+interface MutasiTerimaLookup {
   nomor: string;
   tanggal: string;
-  storeTujuan: string;
-  namaStoreTujuan: string | null;
+  nomorKirim: string;
+  storeAsal: string;
+  namaStoreAsal: string | null;
   keterangan: string | null;
 }
 
 const emit = defineEmits<{
   (e: "close"): void;
-  (e: "mutasi-selected", item: MutasiKirimLookup): void;
+  (e: "mutasi-selected", item: MutasiTerimaLookup): void;
 }>();
 const toast = useToast();
 
-const items = ref<MutasiKirimLookup[]>([]);
+const items = ref<MutasiTerimaLookup[]>([]);
 const loading = ref(true);
 const search = ref("");
 
 const headers: DataTableHeader[] = [
-  { title: "Nomor Mutasi", key: "nomor", width: "180px" },
-  { title: "Tanggal", key: "tanggal", width: "110px" },
-  { title: "Store Tujuan", key: "namaStoreTujuan", width: "200px" },
+  { title: "Nomor Terima", key: "nomor", width: "180px" },
+  { title: "Tanggal Terima", key: "tanggal", width: "110px" },
+  { title: "Nomor Kirim", key: "nomorKirim", width: "180px" },
+  { title: "Store Asal", key: "namaStoreAsal", width: "200px" },
   { title: "Keterangan", key: "keterangan" },
 ];
 
@@ -46,8 +48,9 @@ const filteredItems = computed(() => {
   return items.value.filter(
     (item) =>
       item.nomor.toLowerCase().includes(lower) ||
-      (item.namaStoreTujuan || "").toLowerCase().includes(lower) ||
-      (item.storeTujuan || "").toLowerCase().includes(lower) ||
+      (item.nomorKirim || "").toLowerCase().includes(lower) ||
+      (item.namaStoreAsal || "").toLowerCase().includes(lower) ||
+      (item.storeAsal || "").toLowerCase().includes(lower) ||
       (item.keterangan || "").toLowerCase().includes(lower)
   );
 });
@@ -56,17 +59,17 @@ const loadItems = async () => {
   loading.value = true;
   try {
     // Cabang diambil server dari user yang login
-    const response = await api.get<MutasiKirimLookup[]>("/petty-cash-form/lookup/mutasi-kirim");
+    const response = await api.get<MutasiTerimaLookup[]>("/petty-cash-form/lookup/mutasi-terima");
     items.value = response.data;
   } catch (err) {
     const error = err as AxiosError<{ message?: string }>;
-    toast.error(error.response?.data?.message || "Gagal memuat daftar mutasi kirim.");
+    toast.error(error.response?.data?.message || "Gagal memuat daftar mutasi terima.");
   } finally {
     loading.value = false;
   }
 };
 
-const handleRowClick = (_: Event, row: { item: MutasiKirimLookup }) => {
+const handleRowClick = (_: Event, row: { item: MutasiTerimaLookup }) => {
   emit("mutasi-selected", row.item);
   emit("close");
 };
@@ -80,7 +83,7 @@ onMounted(loadItems);
       <v-toolbar density="compact" class="modal-toolbar">
         <v-icon icon="mdi-truck-delivery-outline" class="ms-2 me-1" size="20"></v-icon>
         <v-toolbar-title class="text-subtitle-1 font-weight-bold">
-          Pilih Mutasi Antar Store Kirim
+          Pilih Mutasi Antar Store Terima
         </v-toolbar-title>
         <v-spacer></v-spacer>
         <v-btn icon="mdi-close" @click="emit('close')" variant="text" size="small"></v-btn>
@@ -89,7 +92,7 @@ onMounted(loadItems);
       <v-card-text class="pa-4 d-flex flex-column flex-grow-1">
         <v-text-field
           v-model="search"
-          label="Cari nomor mutasi, store tujuan, atau keterangan..."
+          label="Cari nomor terima, nomor kirim, store asal, atau keterangan..."
           prepend-inner-icon="mdi-magnify"
           variant="outlined"
           density="compact"
@@ -113,9 +116,8 @@ onMounted(loadItems);
             {{ formatDateStr(item.tanggal) }}
           </template>
 
-          <template #[`item.namaStoreTujuan`]="{ item }">
-            {{ item.storeTujuan
-            }}<span v-if="item.namaStoreTujuan"> - {{ item.namaStoreTujuan }}</span>
+          <template #[`item.namaStoreAsal`]="{ item }">
+            {{ item.storeAsal }}<span v-if="item.namaStoreAsal"> - {{ item.namaStoreAsal }}</span>
           </template>
 
           <template #[`item.keterangan`]="{ item }">
@@ -123,7 +125,7 @@ onMounted(loadItems);
           </template>
 
           <template #no-data>
-            <div class="text-center pa-4">Tidak ada data mutasi kirim.</div>
+            <div class="text-center pa-4">Tidak ada data mutasi terima.</div>
           </template>
         </v-data-table>
       </v-card-text>

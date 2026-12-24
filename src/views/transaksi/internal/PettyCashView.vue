@@ -229,6 +229,12 @@ const openTracking = () => {
   dialogTracking.show = true;
 };
 
+const refJenisLabel = (jenis: string | null | undefined) => {
+  if (jenis === "INVOICE") return "Invoice";
+  if (jenis === "MUTASI_TERIMA") return "Mutasi Terima";
+  return "Mutasi Kirim";
+};
+
 // --- Methods ---
 const fetchCabangList = async () => {
   if (!isKdc.value) return;
@@ -792,9 +798,7 @@ const exportData = async (type: "header" | "detail" | "detail-image") => {
         kategori: l.pcd_kategori,
         keteranganNota: txt(l.pcd_keterangan),
         resi: txt(l.pcd_no_transaksi),
-        referensi: l.pcd_ref_nomor
-          ? `${l.pcd_ref_jenis === "INVOICE" ? "Invoice" : "Mutasi Kirim"}: ${l.pcd_ref_nomor}`
-          : "",
+        referensi: l.pcd_ref_nomor ? `${refJenisLabel(l.pcd_ref_jenis)}: ${l.pcd_ref_nomor}` : "",
         nominal: num(l.pcd_nominal),
         files: filesPerLine[i].join(", "),
       };
@@ -1324,8 +1328,7 @@ onMounted(() => {
                           <td class="text-caption">
                             <div v-if="d.pcd_no_transaksi">{{ d.pcd_no_transaksi }}</div>
                             <div v-if="d.pcd_ref_nomor" class="ref-tag">
-                              {{ d.pcd_ref_jenis === "INVOICE" ? "Invoice" : "Mutasi Kirim" }}:
-                              {{ d.pcd_ref_nomor }}
+                              {{ refJenisLabel(d.pcd_ref_jenis) }}:
                             </div>
                             <span
                               v-if="!d.pcd_no_transaksi && !d.pcd_ref_nomor"
