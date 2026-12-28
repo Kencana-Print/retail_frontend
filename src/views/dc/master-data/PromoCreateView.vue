@@ -337,6 +337,7 @@ const executeSave = async () => {
       bonusItems: bonusItems.value.filter((i) => i.kode),
       cabang: cabangList.value.filter((c) => c.berlaku).map((c) => c.cab),
       level: levelList.value.filter((l) => l.berlaku).map((l) => l.kode),
+      levelExclude: levelExcludeList.value.filter((l) => l.berlaku).map((l) => l.kode),
       isNew: !isEditMode.value,
     };
     const res = await api.post("/promo-form/save", payload);
@@ -757,6 +758,23 @@ watch(
                   </template>
                 </v-data-table>
               </div>
+            </div>
+
+            <div class="panel small-panel">
+              <div class="panel-title">Level Dikecualikan</div>
+              <v-data-table
+                :headers="levelHeaders"
+                :items="levelExcludeList"
+                class="compact-table"
+                :items-per-page="-1"
+                density="compact"
+                fixed-header
+                hide-default-footer
+              >
+                <template #[`item.berlaku`]="{ item }">
+                  <v-checkbox-btn v-model="item.berlaku" hide-details density="compact" />
+                </template>
+              </v-data-table>
             </div>
           </div>
 

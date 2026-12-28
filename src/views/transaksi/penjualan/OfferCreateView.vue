@@ -3016,6 +3016,7 @@ onMounted(async () => {
       :total-so="footer.subtotalKaos"
       :gross-total="grossTotalDisplay"
       :net-after-item-discount="footer.total"
+      :p1-basis="footer.subtotalKaos"
       :customer="header.customer"
       :gudang-kode="header.gudang.kode"
       :ppn-persen="header.ppnPersen"

@@ -40,6 +40,7 @@ const props = defineProps({
   totalSo: { type: Number, required: true }, // basis diskon tambahan (P1/manual/maps)
   grossTotal: { type: Number, default: 0 }, // bruto murni, untuk tampilan saja
   netAfterItemDiscount: { type: Number, default: 0 }, // [BARU] total SETELAH diskon item, basis netto sebenarnya
+  p1Basis: { type: Number, default: -1 }, // basis diskon P1 (tanpa JASA/item ber-diskon); -1 = pakai netAfterItemDiscount
   ppnPersen: { type: Number, required: true },
   customer: { type: Object as () => Customer | null, required: true },
   gudangKode: { type: String, required: true },
@@ -145,8 +146,8 @@ const diskonRp = computed(() => {
   const p1 = Number(localFooter.value.diskonPersen1) || 0;
   const p2 = Number(localFooter.value.diskonPersen2) || 0;
 
-  // TAHAP 1: Hitung Diskon Dasar (Persen 1 atau Manual Rupiah)
-  const baseDiscount = p1 > 0 ? (p1 / 100) * totalBruto : nominalManual;
+  const basisP1 = props.p1Basis >= 0 ? props.p1Basis : totalBruto;
+  const baseDiscount = p1 > 0 ? (p1 / 100) * basisP1 : nominalManual;
 
   // TAHAP 2: Hitung Diskon Maps (Dari sisa harga setelah diskon tahap 1)
   const remainingAfterBase = Math.max(0, totalBruto - baseDiscount);

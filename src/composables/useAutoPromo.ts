@@ -165,11 +165,8 @@ export function useAutoPromo(
     // Bordir dikecualikan
     if ((item.noSoDtf || "").toUpperCase().includes(".BR.")) return false;
 
-    // [FIX] Item CUSTOM (jenis order) selalu eligible — tidak perlu cek basis/kategori/kata kunci
-    // Pengecualiannya sudah ditangani oleh options.isItemEligible (noPengajuanHarga, bordir)
-    if (kodeUp === "CUSTOM") return promo.pro_basis !== "KATEGORI";
-
-    // Exclude kode barang tertentu
+    // Exclude kode barang tertentu. Dicek SEBELUM CUSTOM supaya kode CUSTOM
+    // bisa dikecualikan oleh promo yang memang tidak berlaku untuk pesanan custom.
     if (promo.pro_exclude_kode) {
       const excludeKodes = promo.pro_exclude_kode
         .split(",")
@@ -177,6 +174,10 @@ export function useAutoPromo(
         .filter(Boolean);
       if (excludeKodes.includes(kodeUp)) return false;
     }
+
+    // [FIX] Item CUSTOM (jenis order) selalu eligible — tidak perlu cek basis/kategori/kata kunci
+    // Pengecualiannya sudah ditangani oleh options.isItemEligible (noPengajuanHarga, bordir)
+    if (kodeUp === "CUSTOM") return promo.pro_basis !== "KATEGORI";
 
     // Jasa murni selalu dikecualikan
     if (kodeUp.startsWith("JASA") || kodeUp.startsWith("JS")) return false;

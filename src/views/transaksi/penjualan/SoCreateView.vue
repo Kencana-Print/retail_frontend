@@ -1315,25 +1315,17 @@ const calculateTotals = async () => {
     autoPromo.debouncedEvaluate();
   }
 
-  // ========================================================================
-  // [KUNCI PERBAIKAN] 2. Penentuan Jalur Diskon (SOP Baru)
-  // [DISESUAIKAN] Basis P1 sekarang mengikuti DiscountCostModal:
-  // dihitung dari TOTAL BRUTO SEMUA ITEM (totalSoBruto), bukan
-  // newTotalDiscountable (yang exclude JASA/ongkir/desain).
-  // ========================================================================
+  // Basis P1 sama dengan Penawaran: JASA (ongkir/desain) dan item yang sudah
+  // punya diskon sendiri tidak ikut kena diskon faktur.
   let baseNominalDiscount = 0;
 
   const diskonP1 = Number(footer.value.diskonPersen1) || 0;
 
   if (diskonP1 > 0) {
-    // [UBAH] basis pakai totalSoBruto, sama seperti modal
-    baseNominalDiscount = (diskonP1 / 100) * totalSoBruto;
+    baseNominalDiscount = (diskonP1 / 100) * newTotalDiscountable;
   } else {
     baseNominalDiscount = baseManualDiscountRp.value;
   }
-
-  // JANGAN PERNAH menimpa baseNominalDiscount dengan rumus aneh lagi!
-  // Langsung masuk ke hitungan Maps!
 
   // ---------------------------------------------------------
   // HITUNG DISKON 2 (MAPS) SECARA AKUMULATIF DARI SISA TAGIHAN
@@ -5134,6 +5126,7 @@ const stopAndOpenPriceProposal = (index: number) => {
       :total-so="totalDiscountable"
       :gross-total="grossTotalDisplay"
       :net-after-item-discount="footer.totalSo"
+      :p1-basis="totalDiscountable"
       :customer="header.customer"
       :gudang-kode="header.gudang.kode"
       :ppn-persen="header.ppnPersen"
