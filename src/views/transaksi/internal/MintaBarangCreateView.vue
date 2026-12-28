@@ -409,6 +409,11 @@ const loadDataForEdit = async (nomor: string) => {
       await loadWorkshops();
     }
 
+    if (formHeader.value.dropShipping && !formHeader.value.soNomor) {
+      toast.error("No. Pesanan (SO Jasa) wajib diisi untuk Drop Shipping ke workshop.");
+      return;
+    }
+
     await nextTick();
     markAsSaved();
   } catch (err: unknown) {

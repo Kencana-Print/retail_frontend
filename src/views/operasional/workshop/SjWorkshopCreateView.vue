@@ -8,7 +8,6 @@ import { useUnsavedChanges } from "@/composables/useUnsavedChanges";
 import api from "@/services/api";
 import { format } from "date-fns";
 import PageLayout from "@/components/PageLayout.vue";
-import StoreSearchModal from "@/components/lookup/StoreSearchModal.vue";
 import SoSearchModal from "@/components/lookup/SoSearchModal.vue";
 import type { AxiosError } from "axios";
 import type { DataTableHeader } from "vuetify";
@@ -32,6 +31,22 @@ interface ItemResponse {
   stok?: number;
   jumlah?: number;
   barcode?: string;
+  sisa?: number;
+}
+
+interface SoItemResponse {
+  kode: string;
+  nama: string;
+  ukuran: string;
+  barcode: string | null;
+  stok: number;
+  sisa: number;
+}
+
+interface SoRow {
+  Nomor: string;
+  StoreKode?: string;
+  StoreNama?: string;
 }
 
 // --- Inisialisasi ---
@@ -71,7 +86,6 @@ const isPrintConfirmVisible = ref(false);
 
 // Modal states
 const dialog = reactive({
-  storeSearch: false,
   soSearch: false,
 });
 
@@ -89,15 +103,15 @@ const allHeaders: DataTableHeader[] = [
   { title: "Nama Barang", key: "nama", sortable: false },
   { title: "Ukuran", key: "ukuran", width: "90px", align: "center", sortable: false },
   { title: "Stok Workshop", key: "stok", width: "120px", align: "end", sortable: false },
-  { title: "Qty SO", key: "jumlahSo", width: "90px", align: "end", sortable: false },
+  { title: "Sisa Kirim", key: "jumlahSo", width: "100px", align: "end", sortable: false },
   { title: "Jumlah Kirim", key: "jumlah", width: "120px", align: "end", sortable: false },
   { title: "Barcode", key: "barcode", width: "150px", sortable: false },
   { title: "", key: "actions", width: "50px", align: "center", sortable: false },
 ];
 
-// Qty SO hanya relevan saat membuat baru dengan referensi SO
+// Jatah kirim (sisa) tampil selama SO sudah dipilih, termasuk mode ubah
 const tableHeaders = computed(() =>
-  allHeaders.filter((h) => h.key !== "jumlahSo" || (!isEditMode.value && !!header.soNomor))
+  allHeaders.filter((h) => h.key !== "jumlahSo" || !!header.soNomor)
 );
 
 // --- Ringkasan & Peringatan ---
@@ -201,23 +215,8 @@ const handleBarcodeScan = async () => {
       return;
     }
 
-    // Barang baru (bukan dari SO) — tambah ke baris kosong
-    const emptyRowIndex = items.value.findIndex((item) => !item.kode);
-    if (emptyRowIndex !== -1) {
-      items.value.splice(emptyRowIndex, 1, {
-        id: Date.now() + Math.random(),
-        kode: product.kode,
-        nama: product.nama,
-        ukuran: product.ukuran,
-        stok: Number(product.stok || 0),
-        jumlah: 1,
-        barcode: product.barcode,
-        jumlahSo: 0, // baris manual, tidak ada batas SO
-      });
-      addNewRow();
-    } else {
-      toast.error("Tidak ada baris kosong di tabel.");
-    }
+    // Barang di luar daftar SO tidak punya jatah kirim
+    toast.error(`${product.nama} (${product.ukuran}) tidak ada dalam daftar SO ini.`);
   } catch (error: unknown) {
     const axiosError = error as AxiosError<{ message: string }>;
     toast.error(axiosError.response?.data?.message || "Barcode tidak ditemukan.");
@@ -226,49 +225,39 @@ const handleBarcodeScan = async () => {
   }
 };
 
-const onSoSelected = async (so: { Nomor: string }) => {
-  header.soNomor = so.Nomor;
-  dialog.soSearch = false;
-
-  // Load barang dari SO, jumlah = 0 (wajib scan)
-  try {
-    const res = await api.get("/operasional/workshop/sj-workshop-form/lookup/items-from-so", {
-      params: { soNomor: so.Nomor, gudang: authStore.user?.cabang || "" },
-    });
-
-    // Set items dengan jumlah 0 — harus scan barcode
-    items.value = res.data.map(
-      (item: {
-        kode: string;
-        barcode: string;
-        nama: string;
-        ukuran: string;
-        stok: number;
-        jumlahSo: number;
-      }) => ({
-        id: Date.now() + Math.random(),
-        kode: item.kode,
-        barcode: item.barcode,
-        nama: item.nama,
-        ukuran: item.ukuran,
-        stok: item.stok,
-        jumlahSo: item.jumlahSo, // referensi qty SO
-        jumlah: 0, // ← wajib 0, isi lewat scan
-      })
-    );
-
-    addNewRow();
-    toast.info(
-      `${res.data.length} item dari SO ${so.Nomor} dimuat. Silakan scan barcode untuk mengisi jumlah.`
-    );
-  } catch {
-    toast.error("Gagal memuat item dari SO.");
-  }
+const muatItemSo = async (soNomor: string, excludeNomor = ""): Promise<Item[]> => {
+  const res = await api.get<SoItemResponse[]>(
+    "/operasional/workshop/sj-workshop-form/lookup/items-from-so",
+    { params: { soNomor, gudang: authStore.user?.cabang || "", excludeNomor } }
+  );
+  return res.data.map((item) => ({
+    id: Date.now() + Math.random(),
+    kode: item.kode,
+    nama: item.nama,
+    ukuran: item.ukuran,
+    barcode: item.barcode || "",
+    stok: Number(item.stok || 0),
+    jumlahSo: Number(item.sisa || 0), // jatah kirim = diterima workshop - sudah dikirim SJW lain
+    jumlah: 0, // wajib 0, isi lewat scan
+  }));
 };
 
-const onStoreSelected = (store: { kode: string; nama: string }) => {
-  header.store = store;
-  dialog.storeSearch = false;
+const onSoSelected = async (so: SoRow) => {
+  dialog.soSearch = false;
+  try {
+    const rows = await muatItemSo(so.Nomor);
+    header.soNomor = so.Nomor;
+    header.store = { kode: so.StoreKode || "", nama: so.StoreNama || "" };
+    items.value = rows;
+    addNewRow();
+    const adaJatah = rows.filter((r) => (r.jumlahSo ?? 0) > 0).length;
+    toast.info(
+      `SO ${so.Nomor}: ${adaJatah} item punya sisa kirim. Scan barcode untuk mengisi jumlah.`
+    );
+  } catch (error: unknown) {
+    const axiosError = error as AxiosError<{ message: string }>;
+    toast.error(axiosError.response?.data?.message || "Gagal memuat item dari SO.");
+  }
 };
 
 const showConfirmation = (title: string, text: string, onConfirm: () => void) => {
@@ -299,7 +288,8 @@ const executeSave = async () => {
 };
 
 const handleSave = () => {
-  if (!header.store.kode) return toast.error("Store tujuan harus diisi.");
+  if (!header.soNomor) return toast.error("No. SO Jasa Workshop wajib dipilih.");
+  if (!header.store.kode) return toast.error("Store tujuan belum terisi dari SO.");
   if (!header.rute) return toast.error("Rute pengiriman harus dipilih.");
 
   const today = format(new Date(), "yyyy-MM-dd");
@@ -310,6 +300,15 @@ const handleSave = () => {
   const validItems = items.value.filter((i) => i.kode && i.jumlah > 0);
   if (validItems.length === 0)
     return toast.error("Detail barang kiriman harus diisi minimal 1 item.");
+
+  const melebihi = validItems.find((i) => i.jumlah > (i.jumlahSo ?? 0));
+  if (melebihi) {
+    return toast.error(
+      `Jumlah ${melebihi.nama} (${melebihi.ukuran}) melebihi sisa kirim (${
+        melebihi.jumlahSo ?? 0
+      }).`
+    );
+  }
 
   showConfirmation(
     "Konfirmasi Simpan",
@@ -400,15 +399,29 @@ onMounted(async () => {
       header.keterangan = data.header.keterangan;
       header.rute = data.header.rute || "";
 
-      items.value = data.items.map((item: ItemResponse) => ({
-        id: Date.now() + Math.random(),
-        kode: item.kode,
-        nama: item.nama,
-        ukuran: item.ukuran,
-        stok: Number(item.stok || 0),
-        jumlah: Number(item.jumlah || 0),
-        barcode: item.barcode || "",
-      }));
+      const itemsDok = data.items as ItemResponse[];
+      const daftarSo = header.soNomor ? await muatItemSo(header.soNomor, header.nomor) : [];
+      const sama = (a: { kode: string; ukuran: string }, b: { kode: string; ukuran: string }) =>
+        a.kode === b.kode && a.ukuran === b.ukuran;
+
+      const gabungan: Item[] = daftarSo.map((r) => {
+        const dok = itemsDok.find((d) => sama(d, r));
+        return dok ? { ...r, jumlah: Number(dok.jumlah || 0) } : r;
+      });
+      for (const d of itemsDok) {
+        if (daftarSo.some((r) => sama(r, d))) continue;
+        gabungan.push({
+          id: Date.now() + Math.random(),
+          kode: d.kode,
+          nama: d.nama,
+          ukuran: d.ukuran,
+          stok: Number(d.stok || 0),
+          jumlah: Number(d.jumlah || 0),
+          barcode: d.barcode || "",
+          jumlahSo: Number(d.sisa || 0),
+        });
+      }
+      items.value = gabungan;
     } catch {
       toast.error("Gagal memuat data Surat Jalan.");
       router.back();
@@ -486,17 +499,14 @@ onMounted(async () => {
 
           <v-text-field
             v-model="header.store.kode"
-            label="Ke Store Tujuan *"
+            label="Ke Store Tujuan (dari SO) *"
             readonly
             variant="outlined"
             density="compact"
             hide-details
             class="form-field"
-            placeholder="Klik untuk cari store..."
-            append-inner-icon="mdi-magnify"
-            :disabled="isEditMode"
-            @click="!isEditMode && (dialog.storeSearch = true)"
-            @click:append-inner="!isEditMode && (dialog.storeSearch = true)"
+            placeholder="Terisi otomatis setelah memilih SO"
+            prepend-inner-icon="mdi-lock-outline"
           />
 
           <!-- Kartu Pratinjau Store Tujuan -->
@@ -513,9 +523,8 @@ onMounted(async () => {
 
           <v-text-field
             v-model="header.soNomor"
-            label="Referensi SO (Telah LHK)"
+            label="No. SO Jasa Workshop * (LHK sudah lengkap)"
             readonly
-            clearable
             variant="outlined"
             density="compact"
             hide-details
@@ -526,7 +535,6 @@ onMounted(async () => {
             :disabled="isEditMode"
             @click="!isEditMode && (dialog.soSearch = true)"
             @click:append-inner="!isEditMode && (dialog.soSearch = true)"
-            @click:clear="header.soNomor = ''"
           />
 
           <v-select
@@ -633,10 +641,7 @@ onMounted(async () => {
                     {{ item.kode ? Number(item.stok || 0).toLocaleString("id-ID") : "" }}
                   </td>
 
-                  <td
-                    v-if="!isEditMode && header.soNomor"
-                    class="text-end tabular-num font-weight-bold"
-                  >
+                  <td v-if="header.soNomor" class="text-end tabular-num font-weight-bold">
                     {{ item.kode ? Number(item.jumlahSo || 0).toLocaleString("id-ID") : "" }}
                   </td>
 
@@ -712,11 +717,6 @@ onMounted(async () => {
       </div>
     </div>
 
-    <StoreSearchModal
-      v-if="dialog.storeSearch"
-      @close="dialog.storeSearch = false"
-      @store-selected="onStoreSelected"
-    />
     <SoSearchModal
       v-if="dialog.soSearch"
       cabang="ALL"

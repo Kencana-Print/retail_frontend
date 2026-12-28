@@ -25,12 +25,13 @@ const search = ref("");
 const options = ref({ page: 1, itemsPerPage: 10 });
 
 const headers = computed(() => {
-  if (props.source === "sj-workshop-lhk") {
+  if (props.source === "sj-workshop-lhk" || props.source === "so-jasa-workshop") {
     return [
       { title: "Nomor SO", key: "Nomor" },
       { title: "Tanggal", key: "Tanggal" },
       { title: "Customer", key: "Customer" },
-      { title: "No. SO DTF (Bordir)", key: "Keterangan" },
+      { title: "No. SO DTF (Jasa)", key: "Keterangan" },
+      ...(props.source === "sj-workshop-lhk" ? [{ title: "Store Tujuan", key: "StoreNama" }] : []),
     ];
   }
   return [
@@ -50,6 +51,9 @@ const getEndpoint = () => {
   }
   if (props.source === "sj-workshop-lhk") {
     return "/operasional/workshop/sj-workshop-form/lookup/so-lhk";
+  }
+  if (props.source === "so-jasa-workshop") {
+    return "/mutasi-workshop-form/lookup/so-jasa";
   }
   return "/mutasi-out-form/lookup/so";
 };

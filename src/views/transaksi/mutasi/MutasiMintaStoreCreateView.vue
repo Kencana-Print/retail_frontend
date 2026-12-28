@@ -305,13 +305,11 @@ const refreshStok = async () => {
   if (gagal > 0) toast.warning(`${gagal} baris gagal dimuat ulang stoknya.`);
 };
 
-const WORKSHOP_BORDIR = "W01";
-const isBordir = computed(() => header.dropShipping && header.workshopKode === WORKSHOP_BORDIR);
+const wajibSoJasa = computed(() => header.dropShipping);
 
-// Sumber SO berbeda untuk workshop bordir, jadi SO lama dikosongkan saat mode berubah.
-// flush sync + isLoading mencegah SO hilang saat dokumen dimuat di mode ubah.
+// Sumber SO berbeda untuk drop shipping, jadi SO lama dikosongkan saat mode berubah.
 watch(
-  isBordir,
+  wajibSoJasa,
   (now, before) => {
     if (isLoading.value || now === before) return;
     header.soNomor = "";
@@ -332,6 +330,9 @@ const save = () => {
   if (!header.storePengirimKode) return toast.error("Store yang diminta mengirim harus diisi.");
   if (header.dropShipping && !header.workshopKode) {
     return toast.error("Workshop tujuan harus dipilih untuk Drop Shipping.");
+  }
+  if (header.dropShipping && !header.soNomor) {
+    return toast.error("Referensi SO Jasa wajib diisi untuk Drop Shipping ke workshop.");
   }
 
   const currentValidItems = items.value.filter((i) => i.kode);
@@ -672,7 +673,7 @@ onMounted(async () => {
 
           <v-text-field
             v-model="header.soNomor"
-            :label="isBordir ? 'Referensi SO Bordir (opsional)' : 'Referensi SO (opsional)'"
+            :label="wajibSoJasa ? 'Referensi SO Jasa *' : 'Referensi SO (opsional)'"
             readonly
             prepend-inner-icon="mdi-file-document-outline"
             append-inner-icon="mdi-magnify"
@@ -872,7 +873,7 @@ onMounted(async () => {
 
     <SoSearchModal
       v-if="dialog.soSearch"
-      :source="isBordir ? 'surat-jalan-bordir' : 'minta-barang'"
+      :source="wajibSoJasa ? 'so-jasa-workshop' : 'minta-barang'"
       :cabang="authStore.user?.cabang || ''"
       @close="dialog.soSearch = false"
       @selected="onSoSelected"

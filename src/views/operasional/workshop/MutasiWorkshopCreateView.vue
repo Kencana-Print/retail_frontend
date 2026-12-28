@@ -100,7 +100,6 @@ const uiStore = useUiStore();
 const { markAsSaved } = useUnsavedChanges();
 const MENU_ID = "801"; // ID Menu Mutasi ke Workshop
 const BROWSE_ROUTE = "MutasiWorkshop";
-const WORKSHOP_BORDIR = "W01";
 const RUTE_OPTIONS = ["VIA DC", "VIA EKSPEDISI"];
 
 const isEditMode = computed(() => !!route.params.nomor);
@@ -246,9 +245,6 @@ const clearSo = () => {
 const onWorkshopSelected = (kode: string | null) => {
   const selectedWs = workshopList.value.find((w) => w.kode === kode);
   header.storeTujuanNama = selectedWs ? selectedWs.nama : "";
-
-  // Jika bukan W01 (Bordir), reset input SO
-  if (kode !== WORKSHOP_BORDIR && header.nomorSo) clearSo();
 };
 
 const onSoSelected = async (so: { Nomor: string }) => {
@@ -256,7 +252,7 @@ const onSoSelected = async (so: { Nomor: string }) => {
   if (!so.Nomor) return;
 
   header.nomorSo = so.Nomor;
-  header.keterangan = `Mutasi Bordir dari SO: ${so.Nomor}`;
+  header.keterangan = `Mutasi Workshop dari SO: ${so.Nomor}`;
   isLoading.value = true;
 
   try {
@@ -447,6 +443,7 @@ const save = () => {
     return toast.error("Tanggal tidak boleh mundur dari hari ini.");
   }
   if (!header.storeTujuanKode) return toast.error("Workshop Tujuan harus diisi.");
+  if (!header.nomorSo) return toast.error("Referensi SO Jasa wajib diisi.");
 
   const toSave = validItems.value.filter((i) => (i.jumlah || 0) > 0);
   if (toSave.length === 0) {
@@ -729,10 +726,10 @@ onMounted(async () => {
           </div>
 
           <!-- Referensi SO Bordir (khusus workshop bordir) -->
-          <template v-if="header.storeTujuanKode === WORKSHOP_BORDIR">
+          <template v-if="header.storeTujuanKode">
             <v-text-field
               v-model="header.nomorSo"
-              label="Referensi SO (Bordir)"
+              label="Referensi SO Jasa *"
               readonly
               clearable
               placeholder="Klik untuk cari SO..."
@@ -752,7 +749,7 @@ onMounted(async () => {
                 <span class="kv-value">{{ header.storeAsalNama || "-" }}</span>
               </div>
               <div class="kv-box">
-                <span class="kv-label">Nomor SO DTF (Bordir)</span>
+                <span class="kv-label">Nomor SO DTF (Jasa)</span>
                 <span class="kv-value tabular-num">{{ header.noSoDtf || "-" }}</span>
               </div>
             </div>
@@ -950,7 +947,7 @@ onMounted(async () => {
     />
     <SoSearchModal
       v-if="dialog.soSearch"
-      source="surat-jalan-bordir"
+      source="so-jasa-workshop"
       :cabang="authStore.user?.cabang || ''"
       @close="dialog.soSearch = false"
       @selected="onSoSelected"

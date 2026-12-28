@@ -34,6 +34,13 @@ interface SjWorkshopHeader {
   NoTerima: string | null;
   Rute: string | null;
   NoManifest: string | null;
+  NoSo: string;
+  StatusLhk: string;
+  QtySoJasa: number;
+  QtyKirim: number;
+  QtyKirimSo: number;
+  Selisih: number;
+  StatusQty: string;
   [key: string]: unknown;
 }
 
@@ -94,6 +101,17 @@ const ruteColor = (rute: string | null): string => {
   return "grey";
 };
 
+const kolomAngka = ["QtySoJasa", "QtyKirim", "QtyKirimSo", "Selisih"];
+
+const lhkColor = (status: string): string => (status === "LENGKAP" ? "success" : "error");
+
+const qtyColor = (status: string): string => {
+  if (status === "SESUAI") return "success";
+  if (status === "KURANG") return "orange-darken-2";
+  if (status === "LEBIH") return "error";
+  return "grey";
+};
+
 const fixedHeaderStyle = (
   cols: FixedColumnLike[],
   key: string | null | undefined
@@ -116,12 +134,19 @@ const masterHeaders = ref<DataTableHeader[]>([
   { title: "", key: "data-table-expand", width: 50, fixed: true },
   { title: "Nomor SJ", key: "Nomor", width: 180, fixed: true },
   { title: "Tanggal", key: "Tanggal", width: 120 },
+  { title: "No. SO Jasa", key: "NoSo", width: 170 },
+  { title: "Status LHK", key: "StatusLhk", width: 110, align: "center" },
   { title: "Kode Store", key: "Store", width: 100 },
   { title: "Tujuan Store", key: "Nama_Store", width: 250 },
-  { title: "Keterangan", key: "Keterangan", width: 350 },
-  { title: "No. Terima SJ", key: "NoTerima", width: 160 },
   { title: "Rute", key: "Rute", width: 130 },
+  { title: "Qty SO Jasa", key: "QtySoJasa", width: 110, align: "end" },
+  { title: "Qty Kirim", key: "QtyKirim", width: 100, align: "end" },
+  { title: "Total Kirim SO", key: "QtyKirimSo", width: 120, align: "end" },
+  { title: "Selisih", key: "Selisih", width: 90, align: "end" },
+  { title: "Status Qty", key: "StatusQty", width: 110, align: "center" },
   { title: "No. Manifest", key: "NoManifest", width: 170 },
+  { title: "No. Terima SJ", key: "NoTerima", width: 160 },
+  { title: "Keterangan", key: "Keterangan", width: 300 },
   { title: "User", key: "Usr", width: 120 },
   { title: "Closing", key: "Closing", width: 100, align: "center" },
 ]);
@@ -251,12 +276,19 @@ const exportData = async () => {
     const formattedHeader = masterData.value.map((item) => ({
       "Nomor SJ": item.Nomor,
       Tanggal: item.Tanggal ? formatDateIndo(item.Tanggal) : "",
+      "No. SO Jasa": item.NoSo,
+      "Status LHK": item.StatusLhk,
       "Kode Store": item.Store,
       "Tujuan Store": item.Nama_Store,
-      Keterangan: item.Keterangan,
       Rute: item.Rute ?? "",
+      "Qty SO Jasa": item.QtySoJasa,
+      "Qty Kirim": item.QtyKirim,
+      "Total Kirim SO": item.QtyKirimSo,
+      Selisih: item.Selisih,
+      "Status Qty": item.StatusQty,
       "No. Manifest": item.NoManifest ?? "",
       "No. Terima SJ": item.NoTerima ?? "",
+      Keterangan: item.Keterangan,
       User: item.Usr,
       Closing: item.Closing,
     }));
@@ -469,6 +501,38 @@ watch(
                 >
                   {{ item.Rute || "-" }}
                 </v-chip>
+              </template>
+              <template v-else-if="header.key === 'NoSo'">
+                {{ item.NoSo || "-" }}
+              </template>
+              <template v-else-if="header.key === 'StatusLhk'">
+                <v-chip
+                  v-if="item.StatusLhk !== '-'"
+                  size="x-small"
+                  :color="lhkColor(item.StatusLhk)"
+                  variant="flat"
+                  class="font-weight-bold"
+                >
+                  {{ item.StatusLhk }}
+                </v-chip>
+                <span v-else>-</span>
+              </template>
+              <template v-else-if="kolomAngka.includes(header.key)">
+                <div class="text-end tabular-num">
+                  {{ Number(item[header.key] ?? 0).toLocaleString("id-ID") }}
+                </div>
+              </template>
+              <template v-else-if="header.key === 'StatusQty'">
+                <v-chip
+                  v-if="item.StatusQty !== '-'"
+                  size="x-small"
+                  :color="qtyColor(item.StatusQty)"
+                  variant="flat"
+                  class="font-weight-bold"
+                >
+                  {{ item.StatusQty }}
+                </v-chip>
+                <span v-else>-</span>
               </template>
               <template v-else-if="header.key === 'NoManifest'">
                 {{ item.NoManifest || "-" }}
