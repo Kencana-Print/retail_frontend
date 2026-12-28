@@ -5,6 +5,7 @@ import api from "@/services/api";
 import AuthorizationModal from "@/components/modal/AuthorizationModal.vue";
 import { formatRupiah } from "@/utils/formatRupiah";
 import axios from "axios";
+import { isMapsPersen, getMapsPersen } from "@/constants/promoConfig";
 
 // --- Interfaces ---
 interface Customer {
@@ -46,6 +47,7 @@ const props = defineProps({
   gudangKode: { type: String, required: true },
   source: { type: String, default: "SO" },
   docNo: { type: String, default: "" },
+  nomorPromo: { type: String, default: "" },
 });
 
 const emit = defineEmits(["close", "update"]);
@@ -133,7 +135,7 @@ const mapsIneligibleReason = computed(() => {
 
 const toggleMapsPromo = () => {
   // Toggle antara 5% atau 0%
-  localFooter.value.diskonPersen2 = localFooter.value.diskonPersen2 === 5 ? 0 : 5;
+  localFooter.value.diskonPersen2 = mapsAktif.value ? 0 : mapsPersen.value;
 };
 // --------------------------------------------------------
 
@@ -186,6 +188,9 @@ const transaksiLabel = computed(() => {
   const type = props.source === "OFFER" ? "PENAWARAN" : "SO";
   return props.docNo ? `${type} ${props.docNo}` : `DRAFT ${type}`;
 });
+
+const mapsPersen = computed(() => getMapsPersen(props.nomorPromo));
+const mapsAktif = computed(() => isMapsPersen(localFooter.value.diskonPersen2));
 
 // --- Helper Functions ---
 const backupCurrentState = () => {
@@ -531,23 +536,21 @@ const handleFocusDiscount = () => {
 
           <v-col cols="12">
             <div class="text-caption font-weight-bold promo-label mb-1">
-              PROMO GOOGLE MAPS REVIEW (5%)
+              PROMO GOOGLE MAPS REVIEW ({{ mapsPersen }}%)
             </div>
             <v-btn
-              :color="localFooter.diskonPersen2 === 5 ? 'success' : 'blue-grey-lighten-4'"
-              :variant="localFooter.diskonPersen2 === 5 ? 'flat' : 'outlined'"
+              :color="mapsAktif ? 'success' : 'blue-grey-lighten-4'"
+              :variant="mapsAktif ? 'flat' : 'outlined'"
               block
               class="mb-1 font-weight-bold maps-btn"
               :disabled="!isEligibleForMaps"
               @click="toggleMapsPromo"
             >
-              <v-icon start>{{
-                localFooter.diskonPersen2 === 5 ? "mdi-check-decagram" : "mdi-google-maps"
-              }}</v-icon>
+              <v-icon start>{{ mapsAktif ? "mdi-check-decagram" : "mdi-google-maps" }}</v-icon>
               {{
-                localFooter.diskonPersen2 === 5
-                  ? "Promo Maps Diterapkan (5%)"
-                  : "Klaim Promo Maps (5%)"
+                mapsAktif
+                  ? `Promo Maps Diterapkan (${mapsPersen}%)`
+                  : `Klaim Promo Maps (${mapsPersen}%)`
               }}
             </v-btn>
             <div v-if="!isEligibleForMaps" class="text-caption text-error font-italic mb-2">

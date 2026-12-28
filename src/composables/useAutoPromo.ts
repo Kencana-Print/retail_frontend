@@ -2,6 +2,12 @@
 import { ref } from "vue";
 import api from "@/services/api";
 import { formatRupiah } from "@/utils/formatRupiah";
+import {
+  MAPS_PERSEN_DEFAULT,
+  getMapsPersen,
+  mapsSuffix,
+  stripMapsNama,
+} from "@/constants/promoConfig";
 
 // ─── Types ────────────────────────────────────────────────
 export interface ActivePromo {
@@ -597,7 +603,9 @@ export function useAutoPromo(
           _clearApplied();
           return {
             nomorPromo: header.nomorPromo.includes("PRO-2026-003") ? "PRO-2026-003" : "",
-            namaPromo: header.nomorPromo.includes("PRO-2026-003") ? "MAPS 5%" : "",
+            namaPromo: header.nomorPromo.includes("PRO-2026-003")
+              ? `MAPS ${MAPS_PERSEN_DEFAULT}%`
+              : "",
             diskonRp: 0,
             diskonPersen1: header.diskonPersen1,
             itemDiscounts: new Map(),
@@ -609,7 +617,8 @@ export function useAutoPromo(
 
       const hasMaps = isMapsApplied.value || header.nomorPromo.includes("PRO-2026-003");
       const finalNomors = hasMaps ? [...nomors, "PRO-2026-003"] : [...nomors];
-      const finalNamas = hasMaps ? [...namas, "MAPS 5%"] : [...namas];
+      const mapsPersen = getMapsPersen(nomors.join(","));
+      const finalNamas = hasMaps ? [...namas, `MAPS ${mapsPersen}%`] : [...namas];
 
       const prevApplied = appliedPromos.value.join(",");
       const newApplied = finalNomors.join(",");
@@ -663,20 +672,23 @@ export function useAutoPromo(
         _notify("⚠️ Promo aktif tidak bisa dikombinasi dengan Promo Maps Review.", "warning");
         return;
       }
+      const persen = getMapsPersen(header.nomorPromo);
       if (!header.nomorPromo.includes("PRO-2026-003")) {
         header.nomorPromo = header.nomorPromo
           ? `${header.nomorPromo},PRO-2026-003`
           : "PRO-2026-003";
-        header.namaPromo = header.namaPromo ? `${header.namaPromo} + MAPS 5%` : "MAPS 5%";
-        header.diskonPersen2 = 5;
+        header.namaPromo = header.namaPromo
+          ? `${header.namaPromo}${mapsSuffix(persen)}`
+          : `MAPS ${persen}%`;
       }
-      _notify("✅ Promo Maps Review 5% diterapkan.", "success");
+      header.diskonPersen2 = persen;
+      _notify(`✅ Promo Maps Review ${persen}% diterapkan.`, "success");
     } else {
       header.nomorPromo = header.nomorPromo
         .replace(",PRO-2026-003", "")
         .replace("PRO-2026-003,", "")
         .replace("PRO-2026-003", "");
-      header.namaPromo = header.namaPromo.replace(" + MAPS 5%", "").replace("MAPS 5%", "");
+      header.namaPromo = stripMapsNama(header.namaPromo);
       header.diskonPersen2 = 0;
       _notify("ℹ️ Promo Maps Review dicabut.", "info");
     }

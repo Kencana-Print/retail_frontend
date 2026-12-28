@@ -13,7 +13,14 @@ import { useAutoPromo } from "@/composables/useAutoPromo";
 import { useCustomerVisit } from "@/composables/useCustomerVisit";
 import { useFreeGift } from "@/composables/useFreeGift";
 import logoUrl from "@/assets/logo.png";
-import { PROMO_ANNIVERSARY_B3G1 } from "@/constants/promoConfig";
+import {
+  PROMO_ANNIVERSARY_B3G1,
+  isMapsPersen,
+  getMapsPersen,
+  mapsNamaPromo,
+  mapsSuffix,
+  stripMapsNama,
+} from "@/constants/promoConfig";
 
 import PageLayout from "@/components/PageLayout.vue";
 import CustomerSearchModal from "@/components/lookup/CustomerSearchModal.vue";
@@ -870,9 +877,9 @@ const isStickerPromoToko = (item: OfferItem) => {
 const useMemberDiscount = () => {
   lastSuggestedPromo.value = "MANUAL_AUTH";
 
-  if (footer.value.diskonPersen2 === 5) {
+  if (isMapsPersen(footer.value.diskonPersen2)) {
     header.value.nomorPromo = "PRO-2026-003";
-    header.value.namaPromo = "PROMO GOOGLE MAPS REVIEW 5%";
+    header.value.namaPromo = mapsNamaPromo(footer.value.diskonPersen2);
   } else {
     header.value.nomorPromo = "";
     header.value.namaPromo = "";
@@ -2055,27 +2062,20 @@ const handleDiscountCostUpdate = (newData: DiscountCostUpdateData) => {
   }
 
   // Gabung Promo Maps
-  if (newData.diskonPersen2 === 5) {
-    if (
-      header.value.nomorPromo &&
-      header.value.nomorPromo !== "PRO-2026-003" &&
-      !header.value.nomorPromo.includes("PRO-2026-003")
-    ) {
+  if (isMapsPersen(newData.diskonPersen2)) {
+    const p = newData.diskonPersen2;
+    if (header.value.nomorPromo && !header.value.nomorPromo.includes("PRO-2026-003")) {
       header.value.nomorPromo = `${header.value.nomorPromo},PRO-2026-003`;
-      header.value.namaPromo = `${header.value.namaPromo} + MAPS 5%`;
+      header.value.namaPromo = `${header.value.namaPromo}${mapsSuffix(p)}`;
     } else if (!header.value.nomorPromo) {
       header.value.nomorPromo = "PRO-2026-003";
-      header.value.namaPromo = "PROMO GOOGLE MAPS REVIEW 5%";
+      header.value.namaPromo = mapsNamaPromo(p);
     }
-  } else {
-    if (header.value.nomorPromo && header.value.nomorPromo.includes("PRO-2026-003")) {
-      header.value.nomorPromo = header.value.nomorPromo
-        .replace(/,PRO-2026-003|PRO-2026-003,/g, "")
-        .replace("PRO-2026-003", "");
-      header.value.namaPromo = (header.value.namaPromo || "")
-        .replace(" + MAPS 5%", "")
-        .replace("PROMO GOOGLE MAPS REVIEW 5%", "");
-    }
+  } else if (header.value.nomorPromo && header.value.nomorPromo.includes("PRO-2026-003")) {
+    header.value.nomorPromo = header.value.nomorPromo
+      .replace(/,PRO-2026-003|PRO-2026-003,/g, "")
+      .replace("PRO-2026-003", "");
+    header.value.namaPromo = stripMapsNama(header.value.namaPromo || "");
   }
 
   if (newData.pinDiskon1) footer.value.pinDiskon1 = newData.pinDiskon1;
@@ -2319,6 +2319,20 @@ watch(
   () => promoHeaderProxy.namaPromo,
   (val) => {
     header.value.namaPromo = val;
+  }
+);
+// Maps ikut persen promo yang terpasang: 2% kalau PRO-2026-028, selain itu 5%
+watch(
+  () => header.value.nomorPromo,
+  (nomor) => {
+    if (isInitialLoad.value) return;
+    if (!isMapsPersen(footer.value.diskonPersen2)) return;
+
+    const target = getMapsPersen(nomor);
+    if (footer.value.diskonPersen2 === target) return;
+
+    footer.value.diskonPersen2 = target;
+    header.value.namaPromo = stripMapsNama(header.value.namaPromo || "") + mapsSuffix(target);
   }
 );
 watch(
@@ -3020,6 +3034,7 @@ onMounted(async () => {
       :customer="header.customer"
       :gudang-kode="header.gudang.kode"
       :ppn-persen="header.ppnPersen"
+      :nomor-promo="header.nomorPromo"
       @close="isDiscountCostModalVisible = false"
       @update="handleDiscountCostUpdate"
     />

@@ -9,6 +9,39 @@
 // --- MAPS REVIEW 5% (sudah ada sebelumnya, didokumentasikan di sini agar terpusat) ---
 export const PROMO_MAPS_REVIEW = "PRO-2026-003";
 
+export const PROMO_JANUARI_2027 = "PRO-2026-028";
+
+export const MAPS_PERSEN_DEFAULT = 5;
+export const MAPS_PERSEN_VALID: number[] = [5, 2];
+
+// nomor promo -> persen Maps yang berlaku kalau promo itu terpasang
+const MAPS_PERSEN_PER_PROMO: Record<string, number> = {
+  [PROMO_JANUARI_2027]: 2,
+};
+
+export const isMapsPersen = (p: number | null | undefined): boolean =>
+  MAPS_PERSEN_VALID.includes(Number(p));
+
+// nomorPromo bisa gabungan "PRO-2026-028,PRO-2026-003"
+export const getMapsPersen = (nomorPromo?: string | null): number => {
+  const list = (nomorPromo || "").split(",").map((s) => s.trim());
+  for (const n of list) {
+    if (MAPS_PERSEN_PER_PROMO[n] !== undefined) return MAPS_PERSEN_PER_PROMO[n];
+  }
+  return MAPS_PERSEN_DEFAULT;
+};
+
+export const mapsNamaPromo = (p: number): string => `PROMO GOOGLE MAPS REVIEW ${p}%`;
+export const mapsSuffix = (p: number): string => ` + MAPS ${p}%`;
+
+// Buang label Maps (persen berapa pun) dari nama promo
+export const stripMapsNama = (nama: string): string =>
+  (nama || "")
+    .replace(/ \+ MAPS \d+%/g, "")
+    .replace(/PROMO GOOGLE MAPS REVIEW \d+%/g, "")
+    .replace(/MAPS \d+%/g, "")
+    .trim();
+
 // --- GRAND OPENING K12 ---
 export const PROMO_GRAND_OPENING_K12 = {
   proNomor: "PRO-2025-004",

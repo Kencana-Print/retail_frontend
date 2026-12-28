@@ -23,6 +23,11 @@ import {
   calcKiddifyStickerQty,
   isKiddifyStickerLine,
   PROMO_ANNIVERSARY_B3G1,
+  isMapsPersen,
+  getMapsPersen,
+  mapsNamaPromo,
+  mapsSuffix,
+  stripMapsNama,
 } from "@/constants/promoConfig";
 
 import PageLayout from "@/components/PageLayout.vue";
@@ -787,7 +792,7 @@ const onDiskonSaved = (data: {
 
     // Tangani Maps lewat composable
     const mapsSekarang = autoPromo.isMapsApplied.value;
-    const mapsBaru = newDiskonPersen2 === 5;
+    const mapsBaru = isMapsPersen(newDiskonPersen2);
 
     if (mapsBaru !== mapsSekarang) {
       autoPromo.toggleMaps(); // composable yang urus string nomorPromo
@@ -813,7 +818,7 @@ const onDiskonSaved = (data: {
     const isOnlyMapsChanged =
       newDiskonPersen1 === header.diskonPersen1 &&
       newDiskonRp === header.diskonRp &&
-      (newDiskonPersen2 === 5 || newDiskonPersen2 === 0);
+      (isMapsPersen(newDiskonPersen2) || newDiskonPersen2 === 0);
 
     // Jika menghapus diskon ATAU hanya klik promo maps, tidak perlu minta PIN manajer!
     if (isClearing || isOnlyMapsChanged) {
@@ -2455,7 +2460,7 @@ const handleUsePromoWithProof = (file: File) => {
 const useMemberDiscount = () => {
   lastSuggestedPromo.value = "MANUAL_AUTH";
   header.nomorPromo = autoPromo.isMapsApplied.value ? "PRO-2026-003" : "";
-  header.namaPromo = autoPromo.isMapsApplied.value ? "PROMO GOOGLE MAPS REVIEW 5%" : "";
+  header.namaPromo = autoPromo.isMapsApplied.value ? mapsNamaPromo(header.diskonPersen2 || 5) : "";
   header.diskonRp = 0;
   isPromoConfirmVisible.value = false;
   applyDefaultDiscount();
@@ -3499,6 +3504,21 @@ const isItemPromoEligible = (item: Item) => {
   // Barang apapun (selain Jasa Murni, Pengajuan Harga, dan Bordir) = Eligible
   return isBukanPengajuan && isBukanBordir && !isJasaMurni;
 };
+
+// Maps ikut persen promo yang terpasang: 2% kalau PRO-2026-028, selain itu 5%
+watch(
+  () => header.nomorPromo,
+  (nomor) => {
+    if (!isMapsPersen(header.diskonPersen2)) return;
+
+    const target = getMapsPersen(nomor);
+    if (header.diskonPersen2 === target) return;
+
+    header.diskonPersen2 = target;
+    header.namaPromo = stripMapsNama(header.namaPromo || "") + mapsSuffix(target);
+    calculateTotals();
+  }
+);
 
 // Hitung tanggal tempo otomatis (TOP 0 = jatuh tempo di hari transaksi)
 watch(
@@ -4614,6 +4634,7 @@ watch(
       :biaya-kirim="header.biayaKirim"
       :biaya-platform="header.mpBiayaPlatform"
       :is-marketplace="header.isMarketplace"
+      :nomor-promo="header.nomorPromo"
       :cabang="header.gudang.kode"
       @close="dialogs.diskonForm = false"
       @save="onDiskonSaved"

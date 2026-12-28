@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { reactive, computed, ref, watch } from "vue";
+import { isMapsPersen, getMapsPersen } from "@/constants/promoConfig";
 
 const props = defineProps({
   subTotal: { type: Number, default: 0 },
@@ -14,6 +15,7 @@ const props = defineProps({
   dariSo: { type: Boolean, default: false },
   potonganInvoice: { type: Number, default: 0 },
   cabang: { type: String, default: "" },
+  nomorPromo: { type: String, default: "" },
 });
 
 const emit = defineEmits(["close", "save"]);
@@ -82,11 +84,12 @@ watch(
   { immediate: true }
 );
 
-const mapsAktif = computed(() => formData.diskonPersen2 === 5);
+const mapsPersen = computed(() => getMapsPersen(props.nomorPromo));
+const mapsAktif = computed(() => isMapsPersen(formData.diskonPersen2));
 
 const toggleMapsPromo = () => {
   if (props.dariSo || !isEligibleForMaps.value) return;
-  formData.diskonPersen2 = mapsAktif.value ? 0 : 5;
+  formData.diskonPersen2 = mapsAktif.value ? 0 : mapsPersen.value;
 };
 
 // --- Ringkasan ---
@@ -210,7 +213,9 @@ const save = () => {
             <div class="maps-text">
               <div class="maps-title">
                 {{
-                  mapsAktif ? "Promo Maps Review diterapkan (5%)" : "Klaim promo Maps Review (5%)"
+                  mapsAktif
+                    ? `Promo Maps Review diterapkan (${mapsPersen}%)`
+                    : `Klaim promo Maps Review (${mapsPersen}%)`
                 }}
               </div>
               <div v-if="!isEligibleForMaps" class="maps-sub text-error">
