@@ -140,6 +140,11 @@ const levelHeaders = [
   { title: "Level Customer", key: "level" },
   { title: "Berlaku", key: "berlaku", align: "center" as const, width: "70px" },
 ];
+const levelExcludeHeaders = [
+  { title: "Kode", key: "kode", width: "50px" },
+  { title: "Level Customer", key: "level" },
+  { title: "Dikecualikan", key: "berlaku", align: "center" as const, width: "90px" },
+];
 const applicableHeaders = [
   { title: "Kode", key: "kode", width: "130px" },
   { title: "Nama", key: "nama" },
@@ -742,39 +747,43 @@ watch(
                   </template>
                 </v-data-table>
               </div>
-              <div class="panel small-panel">
-                <div class="panel-title">Level Berlaku</div>
-                <v-data-table
-                  :headers="levelHeaders"
-                  :items="levelList"
-                  class="compact-table"
-                  :items-per-page="-1"
-                  density="compact"
-                  fixed-header
-                  hide-default-footer
-                >
-                  <template #[`item.berlaku`]="{ item }">
-                    <v-checkbox-btn v-model="item.berlaku" hide-details density="compact" />
-                  </template>
-                </v-data-table>
+              <div class="level-stack">
+                <div class="panel small-panel">
+                  <div class="panel-title">Level Berlaku</div>
+                  <v-data-table
+                    :headers="levelHeaders"
+                    :items="levelList"
+                    class="compact-table"
+                    :items-per-page="-1"
+                    density="compact"
+                    fixed-header
+                    hide-default-footer
+                  >
+                    <template #[`item.berlaku`]="{ item }">
+                      <v-checkbox-btn v-model="item.berlaku" hide-details density="compact" />
+                    </template>
+                  </v-data-table>
+                </div>
+                <div class="panel small-panel">
+                  <div class="panel-title">Level Dikecualikan</div>
+                  <v-data-table
+                    :headers="levelExcludeHeaders"
+                    :items="levelExcludeList"
+                    class="compact-table"
+                    :items-per-page="-1"
+                    density="compact"
+                    fixed-header
+                    hide-default-footer
+                  >
+                    <template #[`item.berlaku`]="{ item }">
+                      <v-checkbox-btn v-model="item.berlaku" hide-details density="compact" />
+                    </template>
+                  </v-data-table>
+                  <div class="hint-text">
+                    Customer di level yang dicentang tidak mendapat promo ini.
+                  </div>
+                </div>
               </div>
-            </div>
-
-            <div class="panel small-panel">
-              <div class="panel-title">Level Dikecualikan</div>
-              <v-data-table
-                :headers="levelHeaders"
-                :items="levelExcludeList"
-                class="compact-table"
-                :items-per-page="-1"
-                density="compact"
-                fixed-header
-                hide-default-footer
-              >
-                <template #[`item.berlaku`]="{ item }">
-                  <v-checkbox-btn v-model="item.berlaku" hide-details density="compact" />
-                </template>
-              </v-data-table>
             </div>
           </div>
 
@@ -1160,11 +1169,21 @@ watch(
   flex-direction: column;
   gap: 8px;
   min-width: 0;
+  max-height: calc(100vh - 145px);
+  overflow-y: auto;
 }
 
 .two-col-tables {
   display: grid;
   grid-template-columns: 170px 260px;
+  gap: 8px;
+  min-width: 0;
+  align-items: start;
+}
+
+.level-stack {
+  display: flex;
+  flex-direction: column;
   gap: 8px;
   min-width: 0;
 }
@@ -1205,10 +1224,15 @@ watch(
 /* ─── Panel ───────────────────────────────────────────── */
 .panel {
   background: rgb(var(--v-theme-surface));
-  border: 1px solid rgba(var(--v-theme-on-surface), 0.1);
-  border-radius: 6px;
+  border: 1px solid rgba(var(--v-theme-on-surface), 0.12);
+  border-radius: 8px;
   padding: 10px;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06);
+}
+
+/* Panel besar (Data Promo, Aturan Lanjutan, panel Tab Barang) diberi aksen merah di atas; panel kecil berisi tabel sudah punya header merah */
+.panel:not(.small-panel) {
+  border-top: 3px solid #b71c1c;
 }
 
 .small-panel {
@@ -1372,12 +1396,17 @@ watch(
 
 /* ─── Tables ──────────────────────────────────────────── */
 .compact-table :deep(thead tr th) {
-  background: rgb(13, 71, 161) !important;
+  background: #b71c1c !important;
   color: #fff !important;
   font-weight: 700 !important;
   text-transform: uppercase;
   height: 34px !important;
   padding: 0 8px !important;
+  border-bottom: 2px solid #8e0000 !important;
+}
+
+.compact-table :deep(tbody tr:hover) {
+  background: rgba(183, 28, 28, 0.04);
 }
 
 .compact-table :deep(tbody td) {
