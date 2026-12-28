@@ -31,6 +31,8 @@ interface MasterDataItem {
   dariStore: string;
   keterangan: string;
   closing: "Y" | "N" | string;
+  rute: string | null;
+  nomorSj: string | null;
 }
 
 interface DetailItem {
@@ -87,6 +89,7 @@ const headers = ref<DataTableHeader[]>([
   { title: "", key: "data-table-expand", width: 50, fixed: true },
   { title: "No. Kirim (Workshop)", key: "nomor", width: 180, fixed: true },
   { title: "Tgl. Kirim", key: "tanggal", width: 120 },
+  { title: "No. SJ DC", key: "nomorSj", width: 170 },
   { title: "Nomor Terima", key: "nomorTerima", width: 180 },
   { title: "Tgl. Terima", key: "tglTerima", width: 120 },
   { title: "Dari Store", key: "dariStore", width: 200 },
@@ -141,7 +144,9 @@ const selectedRow = computed(() => (isSingleSelected.value ? selected.value[0] :
 // Cek status dokumen yang dipilih
 const canBeReceived = computed(() => {
   if (!selectedRow.value) return false;
-  return !selectedRow.value.nomorTerima; // Bisa diterima jika nomorTerima kosong
+  if (selectedRow.value.nomorTerima) return false;
+  // Drop shipping baru bisa diterima setelah DC menerbitkan SJ
+  return selectedRow.value.rute !== "DROP SHIPPING" || !!selectedRow.value.nomorSj;
 });
 
 const canBeCanceled = computed(() => {
@@ -562,6 +567,9 @@ watch(
               </template>
               <template v-else-if="header.key === 'nomorTerima'">
                 {{ item.nomorTerima || "-" }}
+              </template>
+              <template v-else-if="header.key === 'nomorSj'">
+                {{ item.nomorSj || (item.rute === "DROP SHIPPING" ? "Menunggu SJ DC" : "-") }}
               </template>
               <template v-else>
                 {{ item[header.key] }}

@@ -58,6 +58,7 @@ export const PAGE_ICONS: Record<string, string> = {
   "/transaksi/mutasi/in-produksi": "mdi-import",
   "/transaksi/mutasi/out-produksi": "mdi-export",
   "/transaksi/mutasi/stok": "mdi-swap-vertical",
+  "/transaksi/mutasi/store-minta": "mdi-clipboard-arrow-down-outline",
   "/transaksi/mutasi/store-kirim": "mdi-send",
   "/transaksi/mutasi/store-terima": "mdi-inbox-arrow-down",
   "/transaksi/penjualan": "mdi-cart-outline",

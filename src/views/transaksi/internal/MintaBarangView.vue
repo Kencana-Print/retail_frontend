@@ -46,6 +46,9 @@ interface MintaBarangHeader {
   Otomatis?: "Y" | "N";
   Created?: string;
   Closing?: "Y" | "N";
+  DropShipping?: "Y" | "N";
+  WorkshopKode?: string;
+  NoMwk?: string;
   [key: string]: unknown;
 }
 
@@ -160,6 +163,8 @@ const headers = ref<DataTableHeader[]>([
   { title: "Qty Terima", key: "QtyTerima", align: "end", width: 100 },
   { title: "% Terima", key: "PctTerima", align: "center", width: 100 },
   { title: "Keterangan", key: "Keterangan", width: 300 },
+  { title: "Drop Shipping", key: "DropShipping", align: "center", width: 130 },
+  { title: "No. MWK", key: "NoMwk", width: 170 },
   { title: "Otomatis", key: "Otomatis", align: "center", width: 100 },
   { title: "User", key: "Created", width: 120 },
   { title: "Closing", key: "Closing", align: "center", width: 80 },
@@ -453,6 +458,8 @@ const exportHeaderData = async () => {
       { header: "Qty Terima", key: "QtyTerima", width: 12, align: "right" as const },
       { header: "% Terima", key: "PctTerima", width: 12, align: "center" as const },
       { header: "Keterangan", key: "Keterangan", width: 30, align: "left" as const },
+      { header: "Drop Shipping", key: "DropShipping", width: 14, align: "center" as const },
+      { header: "No. MWK", key: "NoMwk", width: 20, align: "left" as const },
       { header: "Otomatis", key: "Otomatis", width: 12, align: "center" as const },
       { header: "User", key: "Created", width: 15, align: "center" as const },
       { header: "Closing", key: "Closing", width: 12, align: "center" as const },
@@ -480,6 +487,8 @@ const exportHeaderData = async () => {
         }
         if (c.key === "Otomatis") return item.Otomatis === "Y" ? "Otomatis" : "Manual";
         if (c.key === "Closing") return item.Closing === "Y" ? "Closed" : "Open";
+        if (c.key === "DropShipping")
+          return item.DropShipping === "Y" ? item.WorkshopKode ?? "Ya" : "";
         if (c.key === "Kesesuaian") return item.NoSJ ? `${item.Kesesuaian}%` : "-";
         if (c.key === "PctTerima") return item.NoSJ ? `${item.PctTerima}%` : "-";
 
@@ -1002,6 +1011,12 @@ watch(filters, () => fetchData(), { deep: true });
                     <div><strong>Diterima:</strong> {{ item.QtyTerima }} Pcs</div>
                   </div>
                 </v-tooltip>
+              </template>
+
+              <template v-else-if="header.key === 'DropShipping'">
+                <v-chip v-if="item.DropShipping === 'Y'" size="x-small" color="deep-orange" label>
+                  {{ item.WorkshopKode }}
+                </v-chip>
               </template>
 
               <template v-else-if="header.key === 'Otomatis'">

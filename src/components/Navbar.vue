@@ -315,6 +315,10 @@ const menuItems: NavItem[] = [
           },
           { title: "Mutasi Stok", to: "/transaksi/mutasi/stok" },
           {
+            title: "Mutasi Antar Store (Minta)",
+            to: "/transaksi/mutasi/store-minta",
+          },
+          {
             title: "Mutasi Antar Store (Kirim)",
             to: "/transaksi/mutasi/store-kirim",
           },

@@ -204,6 +204,9 @@ const PettyCashPengajuanView = () =>
 
 // --- MUTASI STORE ---
 const MutasiStoreKirimView = () => import("@/views/transaksi/mutasi/MutasiStoreKirimView.vue");
+const MutasiMintaStoreView = () => import("@/views/transaksi/mutasi/MutasiMintaStoreView.vue");
+const MutasiMintaStoreCreateView = () =>
+  import("@/views/transaksi/mutasi/MutasiMintaStoreCreateView.vue");
 const MutasiStoreKirimCreateView = () =>
   import("@/views/transaksi/mutasi/MutasiStoreKirimCreateView.vue");
 const MutasiStoreKirimPrintView = () =>
@@ -1848,6 +1851,36 @@ const routes = [
       printLayout: true, // Bypass layout utama & nav guard
       requiresAuth: true,
       layout: "PrintLayout",
+    },
+  },
+  {
+    path: "/transaksi/mutasi/store-minta",
+    name: "MutasiMintaStore",
+    component: MutasiMintaStoreView,
+    meta: {
+      title: "Mutasi Antar Store Minta",
+      requiresAuth: true,
+      menuId: "228",
+    },
+  },
+  {
+    path: "/transaksi/mutasi/store-minta/new",
+    name: "MutasiMintaStoreCreate",
+    component: MutasiMintaStoreCreateView,
+    meta: {
+      title: "Buat Mutasi Antar Store Minta",
+      requiresAuth: true,
+      menuId: "228",
+    },
+  },
+  {
+    path: "/transaksi/mutasi/store-minta/edit/:nomor",
+    name: "MutasiMintaStoreEdit",
+    component: MutasiMintaStoreCreateView,
+    meta: {
+      title: "Ubah Mutasi Antar Store Minta",
+      requiresAuth: true,
+      menuId: "228",
     },
   },
   {

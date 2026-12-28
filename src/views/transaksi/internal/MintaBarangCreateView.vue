@@ -27,6 +27,10 @@ interface FormHeader {
   soNomor: string;
   customer: Customer | null;
   keterangan: string;
+  dropShipping: boolean;
+  workshopKode: string;
+  workshopNama?: string;
+  nomorMwk?: string;
   gudang?: { kode: string; nama?: string };
 }
 
@@ -79,6 +83,10 @@ interface MintaBarangHeader {
   soNomor?: string;
   customer?: Customer;
   keterangan?: string;
+  dropShipping?: boolean;
+  workshopKode?: string;
+  workshopNama?: string;
+  nomorMwk?: string;
 }
 
 interface MintaBarangItem {
@@ -125,6 +133,34 @@ const MENU_ID = "37";
 
 const isEditMode = computed(() => !!route.params.nomor);
 const isKpr = computed(() => authStore.user?.cabang === "KPR");
+// Ubah ke true setelah fase 2 (SJ DC ke workshop + Terima Workshop) selesai dan dites.
+const DROP_SHIPPING_AKTIF = true;
+
+interface WorkshopOption {
+  kode: string;
+  nama: string;
+}
+const workshopOptions = ref<WorkshopOption[]>([]);
+const workshopItems = computed(() =>
+  workshopOptions.value.map((w) => ({ title: `${w.kode} - ${w.nama}`, value: w.kode }))
+);
+
+const loadWorkshops = async () => {
+  try {
+    const response = await api.get<WorkshopOption[]>("/minta-barang-form/lookup/workshop");
+    workshopOptions.value = response.data;
+  } catch (err: unknown) {
+    if (axios.isAxiosError(err) && err.response) {
+      toast.error(err.response.data?.message || "Gagal memuat daftar Workshop.");
+    } else {
+      toast.error("Gagal memuat daftar Workshop.");
+    }
+  }
+};
+
+const onToggleDropShipping = (aktif: boolean | null) => {
+  if (!aktif) formHeader.value.workshopKode = "";
+};
 const pageTitle = computed(() =>
   isEditMode.value ? "Ubah Minta Barang ke DC" : "Buat Minta Barang ke DC"
 );
@@ -149,6 +185,8 @@ const initialHeaderState: FormHeader = {
   soNomor: "",
   customer: null,
   keterangan: "",
+  dropShipping: false,
+  workshopKode: "",
 };
 
 const formHeader = ref<FormHeader>({ ...initialHeaderState });
@@ -367,6 +405,10 @@ const loadDataForEdit = async (nomor: string) => {
 
     addNewRow();
 
+    if (formHeader.value.dropShipping && workshopOptions.value.length === 0) {
+      await loadWorkshops();
+    }
+
     await nextTick();
     markAsSaved();
   } catch (err: unknown) {
@@ -423,6 +465,11 @@ const save = () => {
         ? `Total permintaan ${totalQty} pcs melebihi batas ${MAKS_QTY} pcs per dokumen. Kurangi qty, sisa SO diminta di dokumen berikutnya.`
         : `Total permintaan melebihi batas ${MAKS_QTY} pcs. (Total saat ini: ${totalQty})`
     );
+    return;
+  }
+
+  if (formHeader.value.dropShipping && !formHeader.value.workshopKode) {
+    toast.error("Pilih Workshop tujuan drop shipping.");
     return;
   }
 
@@ -566,6 +613,8 @@ onMounted(async () => {
     router.back(); // Lempar user kembali ke halaman sebelumnya
     return;
   }
+
+  if (DROP_SHIPPING_AKTIF) await loadWorkshops();
 
   const nomor = route.params.nomor as string;
   const { alokasiIds } = route.query; // Ambil ID dari query param
@@ -721,6 +770,38 @@ const loadFromAutomasi = async (ids: string[]) => {
                 <div class="customer-meta">{{ formHeader.customer.alamat }}</div>
               </template>
               <div v-else class="customer-meta">Terisi otomatis dari SO</div>
+            </div>
+          </div>
+        </div>
+
+        <div v-if="DROP_SHIPPING_AKTIF || formHeader.dropShipping" class="panel">
+          <div class="panel-title">Pengiriman</div>
+          <div class="panel-body">
+            <v-switch
+              class="switch-field"
+              v-model="formHeader.dropShipping"
+              label="Drop Shipping ke Workshop"
+              color="primary"
+              density="compact"
+              hide-details
+              :disabled="isEditMode"
+              @update:model-value="onToggleDropShipping"
+            />
+            <v-select
+              v-if="formHeader.dropShipping"
+              class="form-field"
+              :class="{ 'is-locked': isEditMode }"
+              label="Workshop Tujuan *"
+              v-model="formHeader.workshopKode"
+              :items="workshopItems"
+              variant="outlined"
+              density="compact"
+              hide-details
+              :readonly="isEditMode"
+            />
+            <div v-if="formHeader.nomorMwk" class="kv">
+              <span class="kv-label">No. MWK</span>
+              <span class="kv-value">{{ formHeader.nomorMwk }}</span>
             </div>
           </div>
         </div>
@@ -1040,6 +1121,17 @@ const loadFromAutomasi = async (ids: string[]) => {
 
 .form-field :deep(.v-label) {
   font-size: 11px;
+}
+
+/* Switch mengikuti skala font field lain (11px) */
+.switch-field :deep(.v-label) {
+  font-size: 11px;
+  font-weight: 600;
+  opacity: 1;
+}
+
+.switch-field :deep(.v-selection-control) {
+  min-height: 28px;
 }
 
 .form-field.is-clickable :deep(input) {
