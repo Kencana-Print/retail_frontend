@@ -9,6 +9,7 @@ import PageLayout from "@/components/PageLayout.vue";
 import * as XLSX from "xlsx";
 import type { AxiosError } from "axios";
 import AppDataTable from "@/components/AppDataTable.vue";
+import type { CSSProperties } from "vue";
 
 // --- Tipe Data ---
 interface DataTableHeader {
@@ -48,6 +49,13 @@ interface Cabang {
   nama: string;
 }
 
+interface FixedColumnLike {
+  key?: string | null;
+  fixed?: boolean;
+  fixedOffset?: number;
+  width?: number | string;
+}
+
 // --- Inisialisasi ---
 const router = useRouter();
 const toast = useToast();
@@ -68,13 +76,40 @@ const expanded = ref<string[]>([]);
 const cabangList = ref<Cabang[]>([]);
 const loadingDetails = ref(new Set<string>());
 const details = ref<Record<string, SjWorkshopDetail[]>>({});
-const dialog = reactive({ confirm: false });
-const confirmAction = ref<(() => void) | null>(null);
-const confirmText = ref("");
 
 // --- Computed Properties ---
 const isSingleSelected = computed(() => selected.value.length === 1);
 const selectedRow = computed(() => (isSingleSelected.value ? selected.value[0] : null));
+// Hanya workshop pembuat (prefix nomor = cabang user), belum diterima, belum manifest, belum closing
+const bisaDiubah = computed(() => {
+  const r = selectedRow.value;
+  if (!r) return false;
+  const milikSendiri = String(r.Nomor).split(".")[0] === authStore.user?.cabang;
+  return milikSendiri && r.Closing !== "Y" && !r.NoTerima && !r.NoManifest;
+});
+
+const ruteColor = (rute: string | null): string => {
+  if (rute === "VIA DC") return "orange-darken-2";
+  if (rute === "VIA EKSPEDISI") return "teal-darken-1";
+  return "grey";
+};
+
+const fixedHeaderStyle = (
+  cols: FixedColumnLike[],
+  key: string | null | undefined
+): CSSProperties => {
+  const idx = cols.findIndex((c) => c.key === key);
+  const col = idx >= 0 ? cols[idx] : undefined;
+  if (!col || !col.fixed) return {};
+  const left =
+    typeof col.fixedOffset === "number"
+      ? col.fixedOffset
+      : cols
+          .slice(0, idx)
+          .filter((c) => c.fixed)
+          .reduce((sum, c) => sum + (Number(c.width) || 0), 0);
+  return { position: "sticky", left: `${left}px`, zIndex: 4 };
+};
 
 // --- Header Definisi (Resizable) ---
 const masterHeaders = ref<DataTableHeader[]>([
@@ -179,14 +214,7 @@ const loadDetails = async (newlyExpandedItems: SjWorkshopHeader[]) => {
 const handleNew = () => router.push({ name: "SjWorkshopCreate" });
 
 const handleEdit = () => {
-  if (!selectedRow.value) return;
-  if (selectedRow.value.Closing === "Y")
-    return toast.warning("Sudah Closing Stok Opname. Tidak bisa diubah.");
-  if (selectedRow.value.NoTerima) return toast.warning("Sudah diterima store. Tidak bisa diubah.");
-  if (selectedRow.value.NoManifest)
-    return toast.warning(
-      `Sudah masuk Manifest ${selectedRow.value.NoManifest}. Keluarkan dari manifest dulu.`
-    );
+  if (!selectedRow.value || !bisaDiubah.value) return;
   router.push({ name: "SjWorkshopEdit", params: { nomor: selectedRow.value.Nomor } });
 };
 
@@ -226,6 +254,9 @@ const exportData = async () => {
       "Kode Store": item.Store,
       "Tujuan Store": item.Nama_Store,
       Keterangan: item.Keterangan,
+      Rute: item.Rute ?? "",
+      "No. Manifest": item.NoManifest ?? "",
+      "No. Terima SJ": item.NoTerima ?? "",
       User: item.Usr,
       Closing: item.Closing,
     }));
@@ -269,37 +300,49 @@ watch(
       <v-btn
         v-if="authStore.can(MENU_ID, 'insert')"
         size="small"
-        color="primary"
+        variant="flat"
+        class="btn-primary-red"
         prepend-icon="mdi-plus"
         @click="handleNew"
-        >Baru</v-btn
       >
+        Baru
+      </v-btn>
       <v-btn
         v-if="authStore.can(MENU_ID, 'edit')"
         size="small"
-        :disabled="!isSingleSelected"
+        variant="tonal"
+        class="btn-header-action"
         prepend-icon="mdi-pencil"
+        :disabled="!isSingleSelected || !bisaDiubah"
         @click="handleEdit"
-        >Ubah</v-btn
       >
+        Ubah
+      </v-btn>
       <v-btn
         v-if="authStore.can(MENU_ID, 'view')"
         size="small"
-        color="green"
-        :disabled="!isSingleSelected"
+        variant="tonal"
+        class="btn-header-action"
         prepend-icon="mdi-printer"
+        :disabled="!isSingleSelected"
         @click="printData"
-        >Cetak</v-btn
       >
-      <v-btn size="small" color="teal" prepend-icon="mdi-file-excel" @click="exportData"
-        >Export</v-btn
+        Cetak
+      </v-btn>
+      <v-btn
+        size="small"
+        variant="tonal"
+        class="btn-header-action"
+        prepend-icon="mdi-file-excel"
+        @click="exportData"
       >
+        Export
+      </v-btn>
     </template>
 
     <div class="browse-content">
       <div class="filter-section">
-        <v-divider vertical class="mx-2" />
-        <v-label class="filter-label">Tanggal:</v-label>
+        <v-label class="filter-label">Periode:</v-label>
         <v-text-field
           v-model="filters.startDate"
           type="date"
@@ -308,7 +351,7 @@ watch(
           variant="outlined"
           style="max-width: 150px"
         />
-        <v-label class="filter-label mx-2">s/d</v-label>
+        <v-label class="mx-2">s/d</v-label>
         <v-text-field
           v-model="filters.endDate"
           type="date"
@@ -317,7 +360,6 @@ watch(
           variant="outlined"
           style="max-width: 150px"
         />
-
         <v-select
           label="Tujuan Store"
           v-model="filters.cabang"
@@ -330,14 +372,16 @@ watch(
           class="ms-4"
           style="max-width: 250px"
         />
-
         <v-spacer />
+        <div class="d-flex align-center ga-2 text-caption">
+          <v-icon color="red" icon="mdi-square-rounded" size="small"></v-icon> Belum Diterima
+        </div>
         <v-btn
-          @click="fetchMasterData"
           icon="mdi-refresh"
           variant="text"
           size="small"
-          class="ms-2"
+          class="btn-refresh"
+          @click="fetchMasterData"
         />
       </div>
 
@@ -350,7 +394,7 @@ watch(
           :loading="loading"
           item-value="Nomor"
           density="compact"
-          class="desktop-table header-browse-blue"
+          class="desktop-table"
           fixed-header
           show-select
           return-object
@@ -358,28 +402,34 @@ watch(
           @update:expanded="loadDetails"
           @click:row="handleRowClick"
         >
-          <template #headers="{ columns, toggleSort }">
+          <template #headers="{ columns, isSorted, getSortIcon, toggleSort }">
             <tr>
               <template v-for="header in columns" :key="header.key">
                 <th
-                  v-if="['data-table-expand', 'data-table-select'].includes(header.key)"
-                  :style="{ width: header.width + 'px' }"
+                  :style="{
+                    width: header.width + 'px',
+                    minWidth: header.width + 'px',
+                    maxWidth: header.width + 'px',
+                    ...fixedHeaderStyle(columns, header.key),
+                  }"
                   class="resizable-header"
-                >
-                  <div class="header-content">
-                    <span>{{ header.title }}</span>
-                  </div>
-                </th>
-                <th
-                  v-else
-                  :style="{ width: header.width + 'px' }"
-                  class="resizable-header"
+                  :class="{
+                    'text-center': header.align === 'center',
+                    'text-end': header.align === 'end',
+                  }"
                   @click="toggleSort(header)"
                 >
                   <div class="header-content">
                     <span>{{ header.title }}</span>
+                    <v-icon v-if="isSorted(header)" size="small" class="ms-1">
+                      {{ getSortIcon(header) }}
+                    </v-icon>
                   </div>
-                  <div class="resizer" @mousedown.stop="onResizeStart($event, header)" />
+                  <div
+                    class="resizer"
+                    @mousedown.stop="onResizeStart($event, header)"
+                    @click.stop
+                  ></div>
                 </th>
               </template>
             </tr>
@@ -410,13 +460,21 @@ watch(
                 </span>
                 <span v-else class="text-error text-caption">Belum Diterima</span>
               </template>
-              <template v-else-if="header.key === 'Closing'">
-                <v-chip size="x-small" :color="item.Closing === 'Y' ? 'success' : 'grey'">
-                  {{ item.Closing === "Y" ? "YA" : "TDK" }}
+              <template v-else-if="header.key === 'Rute'">
+                <v-chip
+                  size="x-small"
+                  :color="ruteColor(item.Rute)"
+                  variant="flat"
+                  class="font-weight-bold text-none"
+                >
+                  {{ item.Rute || "-" }}
                 </v-chip>
               </template>
-              <template v-else-if="header.key === 'Rute' || header.key === 'NoManifest'">
-                {{ item[header.key] || "-" }}
+              <template v-else-if="header.key === 'NoManifest'">
+                {{ item.NoManifest || "-" }}
+              </template>
+              <template v-else-if="header.key === 'Closing'">
+                <v-chip v-if="item.Closing === 'Y'" size="x-small" color="success">YA</v-chip>
               </template>
               <template v-else>
                 {{ item[header.key] }}
@@ -426,7 +484,7 @@ watch(
 
           <template #expanded-row="{ columns, item }">
             <tr>
-              <td :colspan="columns.length" class="pa-0">
+              <td :colspan="columns.length" class="pa-0 expanded-cell">
                 <div class="detail-container">
                   <div class="detail-table-wrapper">
                     <div
@@ -455,45 +513,75 @@ watch(
         </AppDataTable>
       </div>
     </div>
-
-    <v-dialog v-model="dialog.confirm" max-width="400px" persistent>
-      <v-card>
-        <v-card-title class="text-h6 font-weight-bold">Konfirmasi</v-card-title>
-        <v-card-text>{{ confirmText }}</v-card-text>
-        <v-card-actions>
-          <v-spacer />
-          <v-btn text @click="dialog.confirm = false">Tidak</v-btn>
-          <v-btn
-            color="primary"
-            variant="tonal"
-            @click="
-              confirmAction && confirmAction();
-              dialog.confirm = false;
-            "
-            >Ya, Lanjutkan</v-btn
-          >
-        </v-card-actions>
-      </v-card>
-    </v-dialog>
   </PageLayout>
 </template>
 
 <style scoped>
+/* --- Layout Full Height + tema merah lokal --- */
 .browse-content {
   display: flex;
   flex-direction: column;
   height: calc(100vh - 64px - 32px);
   overflow: hidden;
+
+  --v-theme-primary: 183, 28, 28;
+  --v-theme-on-primary: 255, 255, 255;
 }
 
+/* ══════════ TOMBOL HEADER ══════════ */
+.btn-primary-red {
+  background: linear-gradient(135deg, #b71c1c 0%, #8e0000 100%) !important;
+  color: #ffffff !important;
+}
+.btn-primary-red:hover {
+  filter: brightness(1.08);
+}
+.btn-header-action {
+  background-color: rgba(183, 28, 28, 0.08) !important;
+  color: #b71c1c !important;
+  font-weight: 700;
+  border: 1px solid rgba(183, 28, 28, 0.2);
+}
+.btn-header-action:hover:not(:disabled) {
+  background-color: rgba(183, 28, 28, 0.14) !important;
+}
+.btn-header-action:disabled {
+  opacity: 0.4;
+}
+.btn-refresh {
+  color: #b71c1c !important;
+}
+
+/* ══════════ FILTER ══════════ */
 .filter-section {
   flex-shrink: 0;
   padding: 8px;
   display: flex;
   align-items: center;
   gap: 12px;
-  background-color: rgb(var(--v-theme-surface));
-  border-bottom: 1px solid rgba(var(--v-theme-on-surface), 0.12);
+  border-bottom: 2px solid rgba(183, 28, 28, 0.15);
+  background: linear-gradient(180deg, rgba(183, 28, 28, 0.03) 0%, transparent 100%);
+}
+.filter-section > .v-label {
+  color: #b71c1c !important;
+  font-weight: 600;
+}
+.filter-section :deep(.v-field) {
+  border-radius: 8px !important;
+  background-color: rgba(183, 28, 28, 0.03) !important;
+  border: 1px solid rgba(183, 28, 28, 0.25) !important;
+  box-shadow: none !important;
+}
+.filter-section :deep(.v-field__outline) {
+  display: none !important;
+}
+.filter-section :deep(.v-field--focused) {
+  border-color: #b71c1c !important;
+  background-color: rgba(183, 28, 28, 0.07) !important;
+}
+.filter-section :deep(.v-select__menu-icon),
+.filter-section :deep(.v-field__append-inner .v-icon) {
+  color: #b71c1c !important;
 }
 
 .table-container {
@@ -504,6 +592,7 @@ watch(
   overflow: hidden;
 }
 
+/* --- Tabel Style --- */
 .desktop-table {
   height: 100%;
   display: flex;
@@ -513,6 +602,8 @@ watch(
 .desktop-table :deep(.v-table__wrapper) {
   flex-grow: 1;
   height: 100% !important;
+  overflow-x: auto !important;
+  overflow-y: auto !important;
 }
 
 .desktop-table :deep(table) {
@@ -520,29 +611,77 @@ watch(
   min-width: 100%;
 }
 
+/* Loading bar tabel (merah) */
+.desktop-table :deep(.v-data-table__progress th) {
+  background-color: rgba(183, 28, 28, 0.06) !important;
+}
+.desktop-table :deep(.v-progress-linear) {
+  color: #b71c1c !important;
+}
+.desktop-table :deep(.v-progress-linear__background) {
+  background-color: #b71c1c !important;
+}
+
+/* Belang/hover/terpilih lewat overlay di td supaya sel freeze tetap solid */
+.desktop-table :deep(tbody tr:nth-child(even) > td:not(.expanded-cell)) {
+  background-image: linear-gradient(rgba(183, 28, 28, 0.025), rgba(183, 28, 28, 0.025));
+}
+.desktop-table :deep(tbody tr:hover > td:not(.expanded-cell)) {
+  background-image: linear-gradient(rgba(183, 28, 28, 0.07), rgba(183, 28, 28, 0.07));
+}
+.desktop-table :deep(tbody tr.v-data-table__selected > td:not(.expanded-cell)),
+.desktop-table :deep(tbody tr.v-data-table__tr--selected > td:not(.expanded-cell)) {
+  background-image: linear-gradient(rgba(183, 28, 28, 0.12), rgba(183, 28, 28, 0.12));
+}
+.desktop-table :deep(tbody td.v-data-table-column--fixed),
+.desktop-table :deep(tbody td[style*="sticky"]) {
+  background-color: rgb(var(--v-theme-surface));
+}
+
+/* --- Header Resize (merah) --- */
 .resizable-header {
   position: relative;
-  background-color: #e3f2fd !important;
-  color: #0d47a1 !important;
+
+  background: linear-gradient(135deg, #b71c1c 0%, #8e0000 100%) !important;
+  color: #ffffff !important;
+  box-shadow: 0 2px 6px rgba(183, 28, 28, 0.35);
+
   font-weight: 700 !important;
   text-transform: uppercase;
   font-size: 11px !important;
   height: 40px !important;
-  border-bottom: 2px solid #1976d2 !important;
+
+  border-bottom: none !important;
   padding: 0 8px !important;
+
   user-select: none;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
-  cursor: pointer;
+}
+
+.resizable-header .v-icon {
+  color: #ffffff !important;
+}
+
+.resizable-header .header-content,
+.resizable-header .header-content * {
+  color: #ffffff !important;
 }
 
 .header-content {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   width: 100%;
   height: 100%;
+}
+
+.resizable-header.text-center .header-content {
+  justify-content: center;
+}
+
+.resizable-header.text-end .header-content {
+  justify-content: flex-end;
 }
 
 .resizer {
@@ -557,38 +696,95 @@ watch(
 
 .resizer:hover,
 .resizable-header:hover .resizer {
-  border-right: 2px solid #1565c0;
+  border-right: 2px solid rgba(255, 255, 255, 0.6);
 }
 
+/* --- Detail Sticky --- */
 .detail-container {
   position: sticky;
   left: 0;
-  background-color: rgb(var(--v-theme-surface));
-  border-bottom: 1px solid rgba(var(--v-theme-on-surface), 0.12);
-  padding: 16px;
-  width: 100%;
-  box-sizing: border-box;
+  z-index: 2;
+
   display: flex;
   justify-content: flex-start;
+  align-items: flex-start;
+
+  background-color: rgb(var(--v-theme-surface));
+  border-bottom: 1px solid rgba(var(--v-theme-on-surface), 0.12);
+
+  padding: 16px 16px 16px 64px;
+  width: fit-content;
+  min-width: 100%;
+  box-sizing: border-box;
 }
 
+/* Kolom detail total 710px, wrapper dilebarkan agar tidak scroll */
 .detail-table-wrapper {
   width: 100%;
-  max-width: 900px;
+  max-width: 760px;
+
   background-color: rgb(var(--v-theme-surface));
   border: 1px solid rgba(var(--v-theme-on-surface), 0.12);
+  border-left: 3px solid #b71c1c;
   border-radius: 4px;
   overflow: hidden;
 }
 
 .detail-table :deep(thead tr th) {
-  background-color: rgba(var(--v-theme-on-surface), 0.04) !important;
-  color: rgb(var(--v-theme-on-surface)) !important;
+  background: linear-gradient(
+    135deg,
+    rgba(183, 28, 28, 0.85) 0%,
+    rgba(142, 0, 0, 0.85) 100%
+  ) !important;
+  color: #ffffff !important;
+  font-weight: 700 !important;
+  text-transform: uppercase;
   font-size: 11px !important;
   height: 32px !important;
+  box-shadow: none !important;
+}
+.detail-table :deep(thead tr th .v-icon) {
+  color: #ffffff !important;
 }
 
+/* Pewarnaan Baris */
+:deep(td.text-red) {
+  color: rgb(var(--v-theme-error)) !important;
+}
 :deep(.text-grey) {
   color: #9e9e9e !important;
+}
+
+/* ══════════ FOOTER PAGING (milik AppDataTable) ══════════ */
+.desktop-table :deep(.custom-pagination-footer) {
+  border-top: 2px solid rgba(183, 28, 28, 0.15);
+  background-color: rgba(183, 28, 28, 0.03);
+}
+.desktop-table :deep(.items-per-page-select .v-field) {
+  border-radius: 8px;
+  background-color: rgba(183, 28, 28, 0.05);
+}
+.desktop-table :deep(.items-per-page-select .v-field__outline) {
+  color: rgba(183, 28, 28, 0.25) !important;
+}
+.desktop-table :deep(.pagination-text) {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.desktop-table :deep(.custom-pagination-footer .v-pagination__item),
+.desktop-table :deep(.custom-pagination-footer .v-pagination__prev),
+.desktop-table :deep(.custom-pagination-footer .v-pagination__next) {
+  background-color: rgba(183, 28, 28, 0.06) !important;
+  border: none !important;
+}
+.desktop-table :deep(.custom-pagination-footer .v-pagination__item .v-btn),
+.desktop-table :deep(.custom-pagination-footer .v-pagination__prev .v-btn),
+.desktop-table :deep(.custom-pagination-footer .v-pagination__next .v-btn) {
+  color: #b71c1c !important;
+}
+.desktop-table :deep(.custom-pagination-footer .v-pagination__item--is-active),
+.desktop-table :deep(.custom-pagination-footer .v-pagination__item--is-active .v-btn) {
+  background-color: #b71c1c !important;
+  color: #ffffff !important;
 }
 </style>
