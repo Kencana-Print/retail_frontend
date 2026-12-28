@@ -49,12 +49,15 @@ const requiredPermission = computed(() => (isEditMode.value ? "edit" : "insert")
 const isLoading = ref(true);
 const isSaving = ref(false);
 
+const RUTE_OPTIONS = ["VIA DC", "VIA EKSPEDISI"];
+
 const header = reactive({
   nomor: "",
   tanggal: format(new Date(), "yyyy-MM-dd"),
   store: { kode: "", nama: "" },
   soNomor: "",
   keterangan: "",
+  rute: "",
 });
 
 const items = ref<Item[]>([]);
@@ -266,6 +269,7 @@ const executeSave = async () => {
 
 const handleSave = () => {
   if (!header.store.kode) return toast.error("Store tujuan harus diisi.");
+  if (!header.rute) return toast.error("Rute pengiriman harus dipilih.");
 
   const today = format(new Date(), "yyyy-MM-dd");
   if (!isEditMode.value && header.tanggal !== today) {
@@ -303,8 +307,9 @@ const resetForm = () => {
     nomor: "",
     tanggal: format(new Date(), "yyyy-MM-dd"),
     store: { kode: "", nama: "" },
-    soNomor: "", // ← tambah
+    soNomor: "",
     keterangan: "",
+    rute: "",
   });
   items.value = [];
   addNewRow();
@@ -342,6 +347,7 @@ onMounted(async () => {
       header.store = { kode: data.header.store_kode, nama: data.header.store_nama };
       header.soNomor = data.header.soNomor || "";
       header.keterangan = data.header.keterangan;
+      header.rute = data.header.rute || "";
 
       items.value = data.items.map((item: ItemResponse) => ({
         id: Date.now() + Math.random(),
@@ -451,6 +457,23 @@ onMounted(async () => {
                 clearable
                 @click:clear="header.soNomor = ''"
                 :disabled="isEditMode"
+              />
+            </v-col>
+            <v-col cols="12">
+              <v-select
+                label="Rute Pengiriman"
+                v-model="header.rute"
+                :items="RUTE_OPTIONS"
+                variant="outlined"
+                density="compact"
+                :hint="
+                  header.rute === 'VIA DC'
+                    ? 'Barang dititipkan ke DC. DC yang membuat manifest ke store.'
+                    : header.rute === 'VIA EKSPEDISI'
+                    ? 'Dikirim sendiri oleh workshop lewat kurir ekspedisi.'
+                    : 'Pilih cara barang dikirim ke store.'
+                "
+                persistent-hint
               />
             </v-col>
             <v-col cols="12">

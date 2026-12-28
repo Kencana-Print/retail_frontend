@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref, reactive, onMounted, computed, watch } from "vue";
+import type { CSSProperties } from "vue";
 import { useRouter } from "vue-router";
 import { useToast } from "vue-toastification";
 import { useAuthStore } from "@/stores/authStore";
@@ -7,11 +8,12 @@ import api from "@/services/api";
 import { format, subDays, parseISO } from "date-fns";
 import PageLayout from "@/components/PageLayout.vue";
 import MasterProductSearchModal from "@/components/lookup/MasterProductSearchModal.vue";
-import * as XLSX from "xlsx";
+import { buildStyledWorkbook } from "@/utils/excelExport";
+import type { ExportColumn } from "@/utils/excelExport";
 import type { AxiosError } from "axios";
 import AppDataTable from "@/components/AppDataTable.vue";
 
-// --- Interface ---
+// Interface Header (Wajib untuk Resize)
 interface DataTableHeader {
   title: string;
   key: string;
@@ -23,50 +25,60 @@ interface DataTableHeader {
   sortable?: boolean;
 }
 
-interface MasterDataItem {
+interface MasterItem {
   nomor: string;
   tanggal: string;
   nomorTerima: string | null;
   tglTerima: string | null;
   dariStore: string;
   keterangan: string;
+  usr: string;
   closing: "Y" | "N" | string;
   rute: string | null;
   nomorSj: string | null;
+  statusAcc: string | null;
 }
-
 interface DetailItem {
   kode: string;
   nama: string;
   ukuran: string;
   jumlah: number;
 }
-
-interface ExportRow {
-  Tanggal?: string | Date;
-  [key: string]: unknown;
+// Baris export detail = kolom header + satu baris barang
+interface MutasiTerimaExportLine extends MasterItem {
+  kode: string;
+  nama: string;
+  ukuran: string;
+  jumlah: number;
 }
-
 interface Cabang {
   kode: string;
   nama: string;
 }
 
+// --- Inisialisasi ---
 const router = useRouter();
 const toast = useToast();
 const authStore = useAuthStore();
-const MENU_ID = "802"; // ID Menu Terima Mutasi Workshop
+const MENU_ID = "802";
 
 // --- State ---
-const masterData = ref<MasterDataItem[]>([]);
+const masterData = ref<MasterItem[]>([]);
 const details = ref<Record<string, DetailItem[]>>({});
 const loading = ref(true);
 const loadingDetails = ref(new Set<string>());
-const selected = ref<MasterDataItem[]>([]);
+const selected = ref<MasterItem[]>([]);
 const expanded = ref<string[]>([]);
 const cabangList = ref<Cabang[]>([]);
-const isMasterProductSearchVisible = ref(false);
 const searchItemName = ref("");
+const isMasterProductSearchVisible = ref(false);
+
+const dialogConfirm = reactive({
+  show: false,
+  title: "",
+  text: "",
+  onConfirm: () => {},
+});
 
 const filters = reactive({
   startDate: format(subDays(new Date(), 30), "yyyy-MM-dd"),
@@ -77,21 +89,15 @@ const filters = reactive({
   itemCode: "",
 });
 
-const dialogConfirm = reactive({
-  show: false,
-  title: "",
-  text: "",
-  onConfirm: () => {},
-});
-
-// --- Header Definisi ---
+// --- Header Definisi (Ref & Width Angka) ---
 const headers = ref<DataTableHeader[]>([
   { title: "", key: "data-table-expand", width: 50, fixed: true },
   { title: "No. Kirim (Workshop)", key: "nomor", width: 180, fixed: true },
-  { title: "Tgl. Kirim", key: "tanggal", width: 120 },
-  { title: "No. SJ DC", key: "nomorSj", width: 170 },
+  { title: "Tgl Kirim", key: "tanggal", width: 120 },
+  { title: "Rute", key: "rute", width: 170, align: "center" },
+  { title: "No. SJ DC / ACC", key: "nomorSj", width: 170 },
   { title: "Nomor Terima", key: "nomorTerima", width: 180 },
-  { title: "Tgl. Terima", key: "tglTerima", width: 120 },
+  { title: "Tgl Terima", key: "tglTerima", width: 120 },
   { title: "Dari Store", key: "dariStore", width: 200 },
   { title: "Keterangan", key: "keterangan", width: 300 },
   { title: "Closing", key: "closing", width: 100, align: "center" },
@@ -99,7 +105,7 @@ const headers = ref<DataTableHeader[]>([
 
 const detailHeaders = [
   { title: "Kode", key: "kode", width: "150px" },
-  { title: "Nama Barang", key: "nama", width: "350px" },
+  { title: "Nama Barang", key: "nama", width: "300px" },
   { title: "Ukuran", key: "ukuran", width: "100px" },
   { title: "Jumlah", key: "jumlah", width: "100px", align: "end" },
 ] as const;
@@ -133,7 +139,35 @@ const onResizeEnd = () => {
   document.body.style.cursor = "";
 };
 
-const handleRowClick = (_event: Event, { item }: { item: MasterDataItem }) => {
+// --- Sticky header untuk kolom freeze (header kustom tidak menempel otomatis) ---
+interface FixedColumnLike {
+  key?: string | null;
+  fixed?: boolean | string;
+  fixedOffset?: number;
+  width?: number | string;
+}
+
+const fixedHeaderStyle = (
+  cols: FixedColumnLike[],
+  key: string | null | undefined
+): CSSProperties => {
+  const idx = cols.findIndex((c) => c.key === key);
+  const col = idx >= 0 ? cols[idx] : undefined;
+  if (!col || !col.fixed) return {};
+
+  const left =
+    typeof col.fixedOffset === "number"
+      ? col.fixedOffset
+      : cols
+          .slice(0, idx)
+          .filter((c) => c.fixed)
+          .reduce((sum, c) => sum + (Number(c.width) || 0), 0);
+
+  return { position: "sticky", left: `${left}px`, zIndex: 4 };
+};
+
+// --- Logic Selected Row ---
+const handleRowClick = (_event: Event, { item }: { item: MasterItem }) => {
   selected.value = [item];
 };
 
@@ -141,20 +175,98 @@ const handleRowClick = (_event: Event, { item }: { item: MasterDataItem }) => {
 const isSingleSelected = computed(() => selected.value.length === 1);
 const selectedRow = computed(() => (isSingleSelected.value ? selected.value[0] : null));
 
-// Cek status dokumen yang dipilih
-const canBeReceived = computed(() => {
-  if (!selectedRow.value) return false;
-  if (selectedRow.value.nomorTerima) return false;
-  // Drop shipping baru bisa diterima setelah DC menerbitkan SJ
-  return selectedRow.value.rute !== "DROP SHIPPING" || !!selectedRow.value.nomorSj;
+const isMenungguAcc = (item: MasterItem | null | undefined): boolean =>
+  item?.rute === "DROP SHIPPING STORE" && item.statusAcc === "MENUNGGU";
+
+const canTerima = computed(() => {
+  const row = selectedRow.value;
+  if (!row || row.nomorTerima) return false;
+  if (isMenungguAcc(row)) return false; // MSK belum di-ACC SPV
+  // Drop shipping alur 1 baru bisa diterima setelah DC menerbitkan SJ
+  return row.rute !== "DROP SHIPPING" || !!row.nomorSj;
 });
 
-const canBeCanceled = computed(() => {
-  if (!selectedRow.value) return false;
-  return !!selectedRow.value.nomorTerima && selectedRow.value.closing !== "Y";
-});
+const ruteColor = (rute: string | null): string => {
+  if (!rute || rute === "VIA EKSPEDISI") return "success";
+  if (rute === "VIA DC") return "orange-darken-4";
+  return "info";
+};
+
+const keteranganDokumen = (item: MasterItem): string => {
+  if (item.rute === "DROP SHIPPING") return item.nomorSj || "Menunggu SJ DC";
+  if (isMenungguAcc(item)) return "Menunggu ACC SPV";
+  return "-";
+};
+const canBatalTerima = computed(
+  () =>
+    isSingleSelected.value && !!selectedRow.value?.nomorTerima && selectedRow.value?.closing !== "Y"
+);
 
 // --- Methods ---
+const fetchCabangList = async () => {
+  try {
+    const response = await api.get("/mutasi-workshop/cabang");
+    cabangList.value = response.data;
+    if (!filters.cabang && cabangList.value.length > 0) {
+      filters.cabang = cabangList.value[0].kode;
+    }
+  } catch (err: unknown) {
+    const error = err as AxiosError<{ message?: string }>;
+
+    toast.error(error.response?.data?.message || "Gagal memuat daftar cabang.");
+  }
+};
+
+let fetchSeq = 0;
+
+const fetchMasterData = async () => {
+  if (!filters.cabang) {
+    loading.value = false;
+    return;
+  }
+  const seq = ++fetchSeq;
+  loading.value = true;
+  selected.value = [];
+  expanded.value = [];
+  details.value = {};
+  try {
+    const response = await api.get("/terima-workshop", { params: filters });
+    if (seq !== fetchSeq) return; // response lama, abaikan
+    masterData.value = response.data;
+  } catch (err: unknown) {
+    if (seq !== fetchSeq) return;
+    const error = err as AxiosError<{ message: string }>;
+    toast.error(error.response?.data?.message || "Gagal mengambil data.");
+  } finally {
+    if (seq === fetchSeq) loading.value = false;
+  }
+};
+
+const loadDetails = async (newlyExpandedItems: MasterItem[]) => {
+  const itemToLoad = newlyExpandedItems.find((item) => {
+    return !details.value[item.nomor] && !loadingDetails.value.has(item.nomor);
+  });
+
+  if (!itemToLoad) return;
+
+  const nomorToLoad = itemToLoad.nomor;
+
+  loadingDetails.value.add(nomorToLoad);
+  try {
+    const response = await api.get(`/terima-workshop/details/${nomorToLoad}`);
+    details.value[nomorToLoad] = response.data;
+  } catch (err: unknown) {
+    const error = err as AxiosError<{ message?: string }>;
+    toast.error(error.response?.data?.message || `Gagal memuat detail untuk ${nomorToLoad}`);
+    const index = expanded.value.findIndex((nomor) => nomor === nomorToLoad);
+    if (index > -1) {
+      expanded.value.splice(index, 1);
+    }
+  } finally {
+    loadingDetails.value.delete(nomorToLoad);
+  }
+};
+
 const showConfirmation = (title: string, text: string, onConfirm: () => void) => {
   dialogConfirm.title = title;
   dialogConfirm.text = text;
@@ -162,11 +274,42 @@ const showConfirmation = (title: string, text: string, onConfirm: () => void) =>
   dialogConfirm.show = true;
 };
 
+const handleTerima = () => {
+  if (!canTerima.value || !selectedRow.value) return;
+
+  router.push({
+    name: "TerimaMutasiWorkshopCreate",
+    query: { refKirim: selectedRow.value.nomor },
+  });
+};
+
+const handleBatalTerima = () => {
+  if (!canBatalTerima.value || !selectedRow.value) return;
+
+  showConfirmation(
+    "Konfirmasi Batal Terima",
+    `Yakin ingin membatalkan penerimaan untuk dokumen kirim ${selectedRow.value.nomor}? Stok akan dikembalikan.`,
+    async () => {
+      try {
+        const response = await api.post(`/terima-workshop/${selectedRow.value!.nomor}/cancel`);
+        toast.success(response.data.message);
+        fetchMasterData();
+      } catch (err: unknown) {
+        const error = err as AxiosError<{ message?: string }>;
+        toast.error(error.response?.data?.message || "Gagal membatalkan penerimaan.");
+      }
+    }
+  );
+};
+
+const getRowTextColor = (item: MasterItem) => {
+  if (item.nomorTerima) return "";
+  // Belum bisa diterima (menunggu ACC): jangan merah, supaya tidak terbaca sebagai tugas
+  if (isMenungguAcc(item)) return "text-grey-darken-1";
+  return "text-red font-weight-bold";
+};
+
 const openMasterProductSearch = () => {
-  if (!filters.cabang) {
-    toast.error("Pilih cabang terlebih dahulu.");
-    return;
-  }
   isMasterProductSearchVisible.value = true;
 };
 
@@ -178,105 +321,11 @@ const onMasterProductSelected = (product: { kode: string; nama: string }) => {
   }
 };
 
-const fetchCabangList = async () => {
-  try {
-    // Kita bisa gunakan endpoint cabang dari modul Mutasi Workshop yang sudah ada
-    const response = await api.get("/mutasi-workshop/cabang");
-    let data = response.data;
-
-    if (["KDC", "W01"].includes(authStore.user?.cabang || "")) {
-      data = [{ kode: "ALL", nama: "ALL STORE" }, ...data];
-    }
-
-    cabangList.value = data;
-    if (!filters.cabang && cabangList.value.length > 0) {
-      filters.cabang = cabangList.value[0].kode;
-    }
-  } catch (err: unknown) {
-    const error = err as AxiosError<{ message?: string }>;
-    toast.error(error.response?.data?.message || "Gagal memuat daftar cabang.");
-  }
-};
-
-const fetchMasterData = async () => {
-  if (!filters.cabang) return;
-  loading.value = true;
-  selected.value = [];
-  expanded.value = [];
-  details.value = {};
-
-  try {
-    const response = await api.get("/terima-workshop", { params: filters });
-    masterData.value = response.data;
-  } catch (err: unknown) {
-    const error = err as AxiosError<{ message: string }>;
-    toast.error(error.response?.data?.message || "Gagal mengambil data.");
-  } finally {
-    loading.value = false;
-  }
-};
-
-const loadDetails = async (newlyExpandedItems: MasterDataItem[]) => {
-  const itemToLoad = newlyExpandedItems.find(
-    (item) => !details.value[item.nomor] && !loadingDetails.value.has(item.nomor)
-  );
-  if (!itemToLoad) return;
-
-  loadingDetails.value.add(itemToLoad.nomor);
-  try {
-    const response = await api.get(`/terima-workshop/details/${itemToLoad.nomor}`);
-    details.value[itemToLoad.nomor] = response.data;
-  } catch (err: unknown) {
-    const error = err as AxiosError<{ message?: string }>;
-    toast.error(error.response?.data?.message || `Gagal memuat detail untuk ${itemToLoad.nomor}`);
-  } finally {
-    loadingDetails.value.delete(itemToLoad.nomor);
-  }
-};
-
-// --- Aksi Modul Terima ---
-const handleTerimaBarang = () => {
-  if (!canBeReceived.value || !selectedRow.value) return;
-  const nomorKirim = selectedRow.value.nomor;
-
-  // Arahkan ke halaman Form Terima Mutasi Workshop (Buat baru)
-  router.push({
-    name: "TerimaMutasiWorkshopCreate",
-    query: { refKirim: nomorKirim },
-  });
-};
-
-const handleBatalTerima = () => {
-  if (!canBeCanceled.value || !selectedRow.value) return;
-
-  const nomorKirim = selectedRow.value.nomor;
-  const nomorTerima = selectedRow.value.nomorTerima;
-
-  showConfirmation(
-    "Konfirmasi Batal Terima",
-    `Yakin ingin membatalkan penerimaan dokumen ${nomorTerima}?`,
-    async () => {
-      try {
-        const response = await api.post(`/terima-workshop/${nomorKirim}/cancel`);
-        toast.success(response.data.message);
-        fetchMasterData(); // Refresh grid
-      } catch (err: unknown) {
-        const error = err as AxiosError<{ message: string }>;
-        toast.error(error.response?.data?.message || "Gagal membatalkan penerimaan.");
-      }
-    }
-  );
-};
-
-const getRowTextColor = (item: MasterDataItem) => {
-  // Warna Merah tebal jika BELUM DITERIMA
-  if (!item.nomorTerima) return "text-red font-weight-bold";
-  return "";
-};
-
-const formatDateIndo = (dateString: string | Date | null) => {
-  if (!dateString) return "-";
+// --- Helper Format Tanggal ---
+const formatDateIndo = (dateString: string | Date | null | undefined) => {
+  if (!dateString) return "";
   const date = new Date(dateString);
+  if (isNaN(date.getTime())) return "";
   return new Intl.DateTimeFormat("id-ID", {
     day: "numeric",
     month: "long",
@@ -284,7 +333,40 @@ const formatDateIndo = (dateString: string | Date | null) => {
   }).format(date);
 };
 
+const txt = (v: unknown): string => (v === null || v === undefined ? "" : String(v));
+
+// Label sama dengan yang tampil di halaman
+const closingLabel = (v: string) => (v === "Y" ? "YA" : "");
+const statusTerimaLabel = (nomorTerima: string | null) =>
+  nomorTerima ? "Sudah Diterima" : "Belum Diterima";
+const ruteLabel = (v: string | null | undefined) => v || "-";
+
+const exportColumns = (): ExportColumn[] => [
+  { header: "No. Kirim", key: "nomor", width: 20 },
+  { header: "Tgl Kirim", key: "tanggal", width: 18, align: "center" },
+  { header: "Rute", key: "rute", width: 22 },
+  { header: "Nomor Terima", key: "nomorTerima", width: 20 },
+  { header: "Tgl Terima", key: "tglTerima", width: 18, align: "center" },
+  { header: "Dari Store", key: "dariStore", width: 28 },
+  { header: "Keterangan", key: "keterangan", width: 40, wrap: true },
+  { header: "Closing", key: "closing", width: 10, align: "center" },
+  { header: "Status Terima", key: "statusTerima", width: 16, align: "center" },
+];
+
+// --- Fungsi Export Data ---
 const exportData = async (type: "header" | "detail") => {
+  const cabangLabel =
+    cabangList.value.find((c) => c.kode === filters.cabang)?.nama ?? filters.cabang;
+  const itemLabel = filters.itemCode
+    ? `   |   Barang : ${filters.itemCode}${
+        searchItemName.value ? ` - ${searchItemName.value}` : ""
+      }`
+    : "";
+  const periode = `Periode Kirim : ${formatDateIndo(filters.startDate)} s/d ${formatDateIndo(
+    filters.endDate
+  )}   |   Cabang : ${cabangLabel}${itemLabel}`;
+
+  // === EXPORT HEADER (dari data yang tampil di halaman) ===
   if (type === "header") {
     if (masterData.value.length === 0) {
       toast.warning("Tidak ada data header untuk diekspor.");
@@ -292,67 +374,105 @@ const exportData = async (type: "header" | "detail") => {
     }
 
     try {
-      const formattedHeader = masterData.value.map((item: MasterDataItem) => ({
-        ...item,
-        tanggal: item.tanggal ? formatDateIndo(item.tanggal) : "-",
-        tglTerima: item.tglTerima ? formatDateIndo(item.tglTerima) : "-",
+      const rows = masterData.value.map((item) => ({
+        nomor: item.nomor,
+        tanggal: formatDateIndo(item.tanggal),
+        rute: ruteLabel(item.rute),
+        nomorTerima: txt(item.nomorTerima),
+        tglTerima: formatDateIndo(item.tglTerima),
+        dariStore: txt(item.dariStore),
+        keterangan: txt(item.keterangan),
+        closing: closingLabel(item.closing),
+        statusTerima: statusTerimaLabel(item.nomorTerima),
       }));
 
-      const worksheet = XLSX.utils.json_to_sheet(formattedHeader);
-      const workbook = XLSX.utils.book_new();
-      XLSX.utils.book_append_sheet(workbook, worksheet, "Terima Header");
-      XLSX.writeFile(workbook, "Export_Terima_Workshop_Header.xlsx");
-      toast.success("Header berhasil diekspor.");
-    } catch (err: unknown) {
-      const error = err as Error;
-      toast.error(error.message || "Gagal membuat file Excel.");
-    }
-  } else if (type === "detail") {
-    try {
-      toast.info("Mengambil data detail dari server...");
-      const response = await api.get<ExportRow[]>("/terima-workshop/export-details", {
-        params: filters,
+      await buildStyledWorkbook({
+        sheetName: "Terima Workshop Header",
+        title: "LAPORAN TERIMA MUTASI WORKSHOP",
+        subtitle: periode,
+        columns: exportColumns(),
+        rows,
+        filename: `Export_Terima_Workshop_Header_${filters.cabang}_${filters.startDate}_${filters.endDate}.xlsx`,
       });
-
-      if (response.data.length === 0) {
-        toast.warning("Tidak ada data detail untuk diekspor.");
-        return;
-      }
-
-      const formattedDetail = response.data.map((row: ExportRow) => ({
-        ...row,
-        Tanggal: row.tanggal_kirim ? formatDateIndo(row.tanggal_kirim as string) : "-",
-        "Tanggal Terima": row.tanggal_terima ? formatDateIndo(row.tanggal_terima as string) : "-",
-      }));
-
-      const title = "LAPORAN TERIMA MUTASI WORKSHOP";
-      const dateRange = `Periode : ${formatDateIndo(filters.startDate)} s/d ${formatDateIndo(
-        filters.endDate
-      )}`;
-      const tableHeaders = Object.keys(formattedDetail[0]);
-      const tableData = formattedDetail.map((row) => Object.values(row as Record<string, unknown>));
-
-      const excelData = [[title], [dateRange], [], tableHeaders, ...tableData];
-      const worksheet = XLSX.utils.aoa_to_sheet(excelData);
-
-      const merge = [
-        { s: { r: 0, c: 0 }, e: { r: 0, c: tableHeaders.length - 1 } },
-        { s: { r: 1, c: 0 }, e: { r: 1, c: tableHeaders.length - 1 } },
-      ];
-      worksheet["!merges"] = merge;
-
-      const colWidths = tableHeaders.map((header) => ({ wch: header.length + 5 }));
-      worksheet["!cols"] = colWidths;
-
-      const workbook = XLSX.utils.book_new();
-      XLSX.utils.book_append_sheet(workbook, worksheet, "Terima Detail");
-      XLSX.writeFile(workbook, "Export_Terima_Workshop_Detail.xlsx");
-      toast.success("Detail berhasil diekspor.");
-    } catch (error) {
-      let message = "Gagal mengekspor data detail.";
-      if (error instanceof Error) message = error.message;
-      toast.error(message);
+      toast.success(`Header berhasil diekspor (${rows.length} dokumen).`);
+    } catch (err: unknown) {
+      console.error(err);
+      toast.error("Gagal membuat file Excel.");
     }
+    return;
+  }
+
+  // === EXPORT DETAIL (dari server, filter sama dengan halaman) ===
+  const loadingToastId = toast.info("Mengambil data detail dari server...", { timeout: false });
+
+  try {
+    const response = await api.get<MutasiTerimaExportLine[]>("/terima-workshop/export-details", {
+      params: filters,
+      timeout: 180000,
+    });
+    const lines = response.data;
+
+    if (lines.length === 0) {
+      toast.warning("Tidak ada data detail untuk diekspor pada filter ini.");
+      return;
+    }
+
+    // Kolom dokumen hanya ditulis di baris pertama tiap dokumen
+    let prevNomor = "";
+    let groupNo = -1;
+    const groupIds: number[] = [];
+
+    const rows = lines.map((l) => {
+      const isFirst = l.nomor !== prevNomor;
+      if (isFirst) {
+        groupNo += 1;
+        prevNomor = l.nomor;
+      }
+      groupIds.push(groupNo);
+
+      return {
+        nomor: isFirst ? l.nomor : "",
+        tanggal: isFirst ? formatDateIndo(l.tanggal) : "",
+        rute: isFirst ? ruteLabel(l.rute) : "",
+        nomorTerima: isFirst ? txt(l.nomorTerima) : "",
+        tglTerima: isFirst ? formatDateIndo(l.tglTerima) : "",
+        dariStore: isFirst ? txt(l.dariStore) : "",
+        keterangan: isFirst ? txt(l.keterangan) : "",
+        closing: isFirst ? closingLabel(l.closing) : "",
+        statusTerima: isFirst ? statusTerimaLabel(l.nomorTerima) : "",
+        kode: l.kode,
+        nama: txt(l.nama),
+        ukuran: txt(l.ukuran),
+        jumlah: Number(l.jumlah ?? 0) || 0,
+      };
+    });
+
+    const columns: ExportColumn[] = [
+      ...exportColumns(),
+      { header: "Kode Barang", key: "kode", width: 16 },
+      { header: "Nama Barang", key: "nama", width: 40 },
+      { header: "Ukuran", key: "ukuran", width: 10, align: "center" },
+      { header: "Jumlah", key: "jumlah", width: 10, numFmt: "#,##0", sum: true },
+    ];
+
+    await buildStyledWorkbook({
+      sheetName: "Terima Workshop Detail",
+      title: "LAPORAN DETAIL TERIMA MUTASI WORKSHOP",
+      subtitle: periode,
+      columns,
+      rows,
+      groupIds,
+      filename: `Export_Terima_Workshop_Detail_${filters.cabang}_${filters.startDate}_${filters.endDate}.xlsx`,
+    });
+    toast.success(`Detail berhasil diekspor (${groupNo + 1} dokumen, ${rows.length} baris).`);
+  } catch (err: unknown) {
+    const error = err as AxiosError<{ message?: string }>;
+    toast.error(
+      error.response?.data?.message ||
+        (err instanceof Error ? err.message : "Gagal mengekspor data detail.")
+    );
+  } finally {
+    toast.dismiss(loadingToastId);
   }
 };
 
@@ -385,32 +505,38 @@ watch(
 </script>
 
 <template>
-  <PageLayout title="Terima Mutasi Workshop" :icon="'mdi-truck-check-outline'">
+  <PageLayout title="Terima Mutasi Workshop" icon="mdi-truck-check-outline">
     <template #header-actions>
       <v-btn
         v-if="authStore.can(MENU_ID, 'insert')"
         size="small"
-        prepend-icon="mdi-check-all"
-        color="primary"
-        :disabled="!canBeReceived"
-        @click="handleTerimaBarang"
+        variant="flat"
+        class="btn-primary-red"
+        prepend-icon="mdi-check"
+        :disabled="!canTerima"
+        @click="handleTerima"
       >
-        Terima Barang
+        Terima
       </v-btn>
       <v-btn
         v-if="authStore.can(MENU_ID, 'delete')"
         size="small"
-        prepend-icon="mdi-cancel"
+        prepend-icon="mdi-undo"
         color="error"
-        :disabled="!canBeCanceled"
+        :disabled="!canBatalTerima"
         @click="handleBatalTerima"
       >
         Batal Terima
       </v-btn>
-
       <v-menu offset-y>
         <template v-slot:activator="{ props }">
-          <v-btn size="small" color="teal" prepend-icon="mdi-file-excel" v-bind="props">
+          <v-btn
+            size="small"
+            variant="tonal"
+            class="btn-header-action"
+            prepend-icon="mdi-file-excel"
+            v-bind="props"
+          >
             Export
           </v-btn>
         </template>
@@ -427,14 +553,14 @@ watch(
 
     <div class="browse-content">
       <div class="filter-section">
-        <v-label class="filter-label">Periode Kirim:</v-label>
+        <v-label class="filter-label">Tgl Kirim:</v-label>
         <v-text-field
           v-model="filters.startDate"
           type="date"
           density="compact"
           hide-details
           variant="outlined"
-          style="max-width: 150px"
+          style="max-width: 180px"
         />
         <v-label class="mx-2">s/d</v-label>
         <v-text-field
@@ -443,7 +569,7 @@ watch(
           density="compact"
           hide-details
           variant="outlined"
-          style="max-width: 150px"
+          style="max-width: 180px"
         />
         <v-select
           label="Lokasi Penerima"
@@ -455,17 +581,15 @@ watch(
           hide-details
           variant="outlined"
           class="ms-4"
-          style="max-width: 180px"
+          style="max-width: 200px"
         />
-
         <v-text-field
           v-model="filters.itemCode"
           label="Kode Barang"
           density="compact"
           hide-details
           variant="outlined"
-          class="ms-4"
-          style="max-width: 150px"
+          class="ms-4 filter-kode"
           clearable
           readonly
           @click="openMasterProductSearch"
@@ -480,13 +604,13 @@ watch(
           density="compact"
           hide-details
           readonly
-          class="ms-1"
-          style="max-width: 250px"
+          class="ms-1 filter-nama"
         />
         <v-spacer />
         <div class="d-flex align-center ga-2 text-caption">
           <v-icon color="red" icon="mdi-square-rounded" size="small"></v-icon> Belum Diterima
         </div>
+        <v-btn @click="fetchMasterData" icon="mdi-refresh" variant="text" size="small" />
       </div>
 
       <div class="table-container">
@@ -498,7 +622,7 @@ watch(
           :loading="loading"
           item-value="nomor"
           density="compact"
-          class="desktop-table header-browse-blue"
+          class="desktop-table"
           fixed-header
           show-select
           return-object
@@ -514,6 +638,7 @@ watch(
                     width: header.width + 'px',
                     minWidth: header.width + 'px',
                     maxWidth: header.width + 'px',
+                    ...fixedHeaderStyle(columns, header.key),
                   }"
                   class="resizable-header"
                   :class="{
@@ -563,13 +688,19 @@ watch(
               </template>
               <template v-else-if="header.key === 'closing'">
                 <v-chip v-if="item.closing === 'Y'" size="x-small" color="success">YA</v-chip>
-                <v-chip v-else size="x-small" color="grey-darken-1" variant="outlined">N/A</v-chip>
               </template>
-              <template v-else-if="header.key === 'nomorTerima'">
-                {{ item.nomorTerima || "-" }}
+              <template v-else-if="header.key === 'rute'">
+                <v-chip
+                  size="x-small"
+                  :color="ruteColor(item.rute)"
+                  variant="flat"
+                  class="font-weight-bold text-none"
+                >
+                  {{ item.rute || "-" }}
+                </v-chip>
               </template>
               <template v-else-if="header.key === 'nomorSj'">
-                {{ item.nomorSj || (item.rute === "DROP SHIPPING" ? "Menunggu SJ DC" : "-") }}
+                {{ keteranganDokumen(item) }}
               </template>
               <template v-else>
                 {{ item[header.key] }}
@@ -579,13 +710,10 @@ watch(
 
           <template #expanded-row="{ columns, item }">
             <tr>
-              <td :colspan="columns.length" class="pa-0">
+              <td :colspan="columns.length" class="pa-0 expanded-cell">
                 <div class="detail-container">
                   <div class="detail-table-wrapper">
-                    <div
-                      v-if="loadingDetails.has(item.nomor)"
-                      class="text-center pa-4 text-caption"
-                    >
+                    <div v-if="loadingDetails.has(item.nomor)" class="text-center pa-4">
                       Memuat detail...
                     </div>
                     <v-data-table
@@ -597,17 +725,11 @@ watch(
                       :items-per-page="-1"
                       hide-default-footer
                     >
+                      <template #[`item.jumlah`]="{ item }">
+                        <div class="text-end">{{ item.jumlah }}</div>
+                      </template>
                       <template #bottom></template>
                     </v-data-table>
-                    <div
-                      v-if="
-                        !loadingDetails.has(item.nomor) &&
-                        (!details[item.nomor] || details[item.nomor].length === 0)
-                      "
-                      class="text-center pa-4 text-caption"
-                    >
-                      Tidak ada data detail.
-                    </div>
                   </div>
                 </div>
               </td>
@@ -618,23 +740,21 @@ watch(
     </div>
 
     <v-dialog v-model="dialogConfirm.show" max-width="400px" persistent>
-      <v-card>
+      <v-card class="dlg-red">
         <v-card-title class="text-h6 font-weight-bold">{{ dialogConfirm.title }}</v-card-title>
         <v-card-text>{{ dialogConfirm.text }}</v-card-text>
         <v-card-actions>
           <v-spacer></v-spacer>
-          <v-btn color="grey-darken-1" variant="text" @click="dialogConfirm.show = false"
-            >Batal</v-btn
-          >
+          <v-btn text @click="dialogConfirm.show = false">Batal</v-btn>
           <v-btn
-            color="error"
+            color="primary"
             variant="tonal"
             @click="
               dialogConfirm.onConfirm();
               dialogConfirm.show = false;
             "
           >
-            Ya, Batalkan
+            Ya, Lanjutkan
           </v-btn>
         </v-card-actions>
       </v-card>
@@ -650,29 +770,85 @@ watch(
 </template>
 
 <style scoped>
-/* --- Layout Full Height --- */
+/* --- Layout Full Height + tema merah lokal --- */
 .browse-content {
   display: flex;
   flex-direction: column;
   height: calc(100vh - 64px - 32px);
   overflow: hidden;
+
+  --v-theme-primary: 183, 28, 28;
+  --v-theme-on-primary: 255, 255, 255;
 }
 
+/* ══════════ TOMBOL HEADER ══════════ */
+.btn-primary-red {
+  background: linear-gradient(135deg, #b71c1c 0%, #8e0000 100%) !important;
+  color: #ffffff !important;
+}
+.btn-primary-red:hover {
+  filter: brightness(1.08);
+}
+.btn-header-action {
+  background-color: rgba(183, 28, 28, 0.08) !important;
+  color: #b71c1c !important;
+  font-weight: 700;
+  border: 1px solid rgba(183, 28, 28, 0.2);
+}
+.btn-header-action:hover:not(:disabled) {
+  background-color: rgba(183, 28, 28, 0.14) !important;
+}
+.btn-header-action:disabled {
+  opacity: 0.4;
+}
+
+/* ══════════ FILTER ══════════ */
 .filter-section {
   flex-shrink: 0;
   padding: 8px;
   display: flex;
   align-items: center;
   gap: 12px;
-
-  background-color: rgb(var(--v-theme-surface));
-  border-bottom: 1px solid rgba(var(--v-theme-on-surface), 0.12);
+  border-bottom: 2px solid rgba(183, 28, 28, 0.15);
+  background: linear-gradient(180deg, rgba(183, 28, 28, 0.03) 0%, transparent 100%);
+}
+.filter-section > .v-label {
+  color: #b71c1c !important;
+  font-weight: 600;
+}
+.filter-section :deep(.v-field) {
+  border-radius: 8px !important;
+  background-color: rgba(183, 28, 28, 0.03) !important;
+  border: 1px solid rgba(183, 28, 28, 0.25) !important;
+  box-shadow: none !important;
+}
+.filter-section :deep(.v-field__outline) {
+  display: none !important;
+}
+.filter-section :deep(.v-field--focused) {
+  border-color: #b71c1c !important;
+  background-color: rgba(183, 28, 28, 0.07) !important;
+}
+.filter-section :deep(.v-select__menu-icon),
+.filter-section :deep(.v-field__append-inner .v-icon) {
+  color: #b71c1c !important;
 }
 
-.filter-section :deep(.v-field),
-.filter-section :deep(.v-field--variant-outlined),
-.filter-section :deep(.v-field--variant-filled) {
-  background-color: rgb(var(--v-theme-surface)) !important;
+/* Global membuat .v-input flex sehingga control/field menyusut mengikuti isi.
+   Beri lebar eksplisit pada wrapper, lalu paksa control & field mengisinya
+   (pola sama dengan .search-field di CSS global). */
+.filter-section :deep(.filter-kode) {
+  width: 170px;
+}
+.filter-section :deep(.filter-nama) {
+  width: 280px;
+}
+.filter-section :deep(.filter-kode .v-input__control),
+.filter-section :deep(.filter-nama .v-input__control),
+.filter-section :deep(.filter-kode .v-field),
+.filter-section :deep(.filter-nama .v-field) {
+  width: 100%;
+  min-width: 100%;
 }
 
 .table-container {
@@ -702,21 +878,63 @@ watch(
   min-width: 100%;
 }
 
-/* --- Header Resize --- */
+/* Loading bar tabel (merah) */
+.desktop-table :deep(.v-data-table__progress th) {
+  background-color: rgba(183, 28, 28, 0.06) !important;
+}
+.desktop-table :deep(.v-progress-linear) {
+  color: #b71c1c !important;
+}
+.desktop-table :deep(.v-progress-linear__background) {
+  background-color: #b71c1c !important;
+}
+
+/* Belang/hover/terpilih lewat overlay di td supaya sel freeze tetap solid
+   (tidak tembus saat scroll horizontal) */
+.desktop-table :deep(tbody tr:nth-child(even) > td:not(.expanded-cell)) {
+  background-image: linear-gradient(rgba(183, 28, 28, 0.025), rgba(183, 28, 28, 0.025));
+}
+.desktop-table :deep(tbody tr:hover > td:not(.expanded-cell)) {
+  background-image: linear-gradient(rgba(183, 28, 28, 0.07), rgba(183, 28, 28, 0.07));
+}
+.desktop-table :deep(tbody tr.v-data-table__selected > td:not(.expanded-cell)),
+.desktop-table :deep(tbody tr.v-data-table__tr--selected > td:not(.expanded-cell)) {
+  background-image: linear-gradient(rgba(183, 28, 28, 0.12), rgba(183, 28, 28, 0.12));
+}
+.desktop-table :deep(tbody td.v-data-table-column--fixed),
+.desktop-table :deep(tbody td[style*="sticky"]) {
+  background-color: rgb(var(--v-theme-surface));
+}
+
+/* --- Header Resize (merah) --- */
 .resizable-header {
   position: relative;
-  background-color: rgb(var(--v-theme-primary)) !important;
-  color: rgb(var(--v-theme-on-primary)) !important;
+
+  background: linear-gradient(135deg, #b71c1c 0%, #8e0000 100%) !important;
+  color: #ffffff !important;
+  box-shadow: 0 2px 6px rgba(183, 28, 28, 0.35);
+
   font-weight: 700 !important;
   text-transform: uppercase;
   font-size: 11px !important;
   height: 40px !important;
-  border-bottom: 2px solid rgb(var(--v-theme-primary)) !important;
+
+  border-bottom: none !important;
   padding: 0 8px !important;
+
   user-select: none;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
+}
+
+.resizable-header .v-icon {
+  color: #ffffff !important;
+}
+
+.resizable-header .header-content,
+.resizable-header .header-content * {
+  color: #ffffff !important;
 }
 
 .header-content {
@@ -746,7 +964,7 @@ watch(
 
 .resizer:hover,
 .resizable-header:hover .resizer {
-  border-right: 2px solid rgba(var(--v-theme-on-primary), 0.6);
+  border-right: 2px solid rgba(255, 255, 255, 0.6);
 }
 
 /* --- Detail Sticky --- */
@@ -768,22 +986,80 @@ watch(
   box-sizing: border-box;
 }
 
+/* Lebar kolom detail = 650px, jadi wrapper harus lebih lebar agar tidak scroll */
 .detail-table-wrapper {
   width: 100%;
-  max-width: 750px;
+  max-width: 700px;
+
   background-color: rgb(var(--v-theme-surface));
   border: 1px solid rgba(var(--v-theme-on-surface), 0.12);
+  border-left: 3px solid #b71c1c;
   border-radius: 4px;
   overflow: hidden;
 }
 
-/* Pewarnaan Baris */
+.detail-table :deep(thead tr th) {
+  background: linear-gradient(
+    135deg,
+    rgba(183, 28, 28, 0.85) 0%,
+    rgba(142, 0, 0, 0.85) 100%
+  ) !important;
+  color: #ffffff !important;
+  font-weight: 700 !important;
+  text-transform: uppercase;
+  font-size: 11px !important;
+  height: 32px !important;
+  box-shadow: none !important;
+}
+.detail-table :deep(thead tr th .v-icon) {
+  color: #ffffff !important;
+}
+
+/* Pewarnaan Baris: belum diterima */
 :deep(td.text-red) {
   color: rgb(var(--v-theme-error)) !important;
 }
 
-:deep(.v-dialog) .v-card {
-  background-color: rgb(var(--v-theme-surface));
-  color: rgb(var(--v-theme-on-surface));
+/* ══════════ FOOTER PAGING (milik AppDataTable) ══════════ */
+.desktop-table :deep(.custom-pagination-footer) {
+  border-top: 2px solid rgba(183, 28, 28, 0.15);
+  background-color: rgba(183, 28, 28, 0.03);
+}
+.desktop-table :deep(.items-per-page-select .v-field) {
+  border-radius: 8px;
+  background-color: rgba(183, 28, 28, 0.05);
+}
+.desktop-table :deep(.items-per-page-select .v-field__outline) {
+  color: rgba(183, 28, 28, 0.25) !important;
+}
+.desktop-table :deep(.pagination-text) {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.desktop-table :deep(.custom-pagination-footer .v-pagination__item),
+.desktop-table :deep(.custom-pagination-footer .v-pagination__prev),
+.desktop-table :deep(.custom-pagination-footer .v-pagination__next) {
+  background-color: rgba(183, 28, 28, 0.06) !important;
+  border: none !important;
+}
+.desktop-table :deep(.custom-pagination-footer .v-pagination__item .v-btn),
+.desktop-table :deep(.custom-pagination-footer .v-pagination__prev .v-btn),
+.desktop-table :deep(.custom-pagination-footer .v-pagination__next .v-btn) {
+  color: #b71c1c !important;
+}
+.desktop-table :deep(.custom-pagination-footer .v-pagination__item--is-active),
+.desktop-table :deep(.custom-pagination-footer .v-pagination__item--is-active .v-btn) {
+  background-color: #b71c1c !important;
+  color: #ffffff !important;
+}
+
+/* ══════════ DIALOG BERTEMA MERAH (v-dialog ter-teleport, variabel dipasang di card) ══════════ */
+.dlg-red {
+  --v-theme-primary: 183, 28, 28;
+  --v-theme-on-primary: 255, 255, 255;
+}
+.dlg-red :deep(.v-card-title) {
+  background: linear-gradient(135deg, #b71c1c 0%, #8e0000 100%);
+  color: #ffffff;
 }
 </style>

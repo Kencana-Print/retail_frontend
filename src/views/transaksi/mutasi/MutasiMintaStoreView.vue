@@ -191,6 +191,19 @@ const selectedRow = computed(() => (isSingleSelected.value ? selected.value[0] :
 // Ubah/hapus hanya selama permintaan belum dipenuhi Mutasi Kirim
 const bisaDiubah = computed(() => selectedRow.value?.status === "OPEN");
 const bisaDihapus = computed(() => !!selectedRow.value && !selectedRow.value.nomorKirim);
+// Hanya store peminta, dan hanya selama belum ada Mutasi Kirim
+const bisaDitutup = computed(
+  () =>
+    selectedRow.value?.status === "OPEN" &&
+    selectedRow.value.storePeminta === authStore.user?.cabang
+);
+// Kirim barang untuk permintaan ini: hanya store pengirim, selama permintaan masih OPEN
+const MENU_ID_KIRIM = "46";
+const bisaBuatKirim = computed(
+  () =>
+    selectedRow.value?.status === "OPEN" &&
+    selectedRow.value.storePengirim === authStore.user?.cabang
+);
 // Filter barang tidak punya stok "ALL", pakai KDC sebagai gudang lookup
 const lookupGudang = computed(() => (filters.cabang === "ALL" ? "KDC" : filters.cabang));
 
@@ -298,6 +311,27 @@ const getRowTextColor = (item: MasterDataItem) => {
   return "";
 };
 
+const handleTutup = () => {
+  if (!selectedRow.value) return;
+
+  const nomor = selectedRow.value.nomor;
+
+  showConfirmation(
+    "Konfirmasi Tutup Permintaan",
+    `Tutup permintaan ${nomor}? Store pengirim tidak bisa lagi membuat Mutasi Kirim dari permintaan ini, dan permintaan tidak bisa dibuka kembali.`,
+    async () => {
+      try {
+        const response = await api.post(`/mutasi-minta-store/${nomor}/close`);
+        toast.success(response.data.message);
+        fetchMasterData();
+      } catch (err: unknown) {
+        const error = err as AxiosError<{ message: string }>;
+        toast.error(error.response?.data?.message || "Gagal menutup permintaan.");
+      }
+    }
+  );
+};
+
 const statusColor = (status: string): string => {
   switch (status) {
     case "OPEN":
@@ -321,6 +355,11 @@ const handleEdit = () => {
   if (!isSingleSelected.value) return;
   const nomor = selected.value[0].nomor;
   router.push({ name: "MutasiMintaStoreEdit", params: { nomor } });
+};
+
+const handleBuatKirim = () => {
+  if (!selectedRow.value || !bisaBuatKirim.value) return;
+  router.push({ name: "MutasiKirimCreate", query: { msm: selectedRow.value.nomor } });
 };
 
 // --- Helper Format Tanggal ---
@@ -534,6 +573,17 @@ watch(
         Baru
       </v-btn>
       <v-btn
+        v-if="authStore.can(MENU_ID_KIRIM, 'insert')"
+        size="small"
+        variant="flat"
+        class="btn-primary-red"
+        prepend-icon="mdi-truck-delivery-outline"
+        :disabled="!isSingleSelected || !bisaBuatKirim"
+        @click="handleBuatKirim"
+      >
+        Buat Kirim
+      </v-btn>
+      <v-btn
         v-if="authStore.can(MENU_ID, 'edit')"
         size="small"
         variant="tonal"
@@ -543,6 +593,17 @@ watch(
         @click="handleEdit"
       >
         Ubah
+      </v-btn>
+      <v-btn
+        v-if="authStore.can(MENU_ID, 'edit')"
+        size="small"
+        variant="tonal"
+        class="btn-header-action"
+        prepend-icon="mdi-close-circle-outline"
+        :disabled="!isSingleSelected || !bisaDitutup"
+        @click="handleTutup"
+      >
+        Tutup
       </v-btn>
       <v-btn
         v-if="authStore.can(MENU_ID, 'delete')"

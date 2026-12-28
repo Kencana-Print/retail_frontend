@@ -305,6 +305,20 @@ const refreshStok = async () => {
   if (gagal > 0) toast.warning(`${gagal} baris gagal dimuat ulang stoknya.`);
 };
 
+const WORKSHOP_BORDIR = "W01";
+const isBordir = computed(() => header.dropShipping && header.workshopKode === WORKSHOP_BORDIR);
+
+// Sumber SO berbeda untuk workshop bordir, jadi SO lama dikosongkan saat mode berubah.
+// flush sync + isLoading mencegah SO hilang saat dokumen dimuat di mode ubah.
+watch(
+  isBordir,
+  (now, before) => {
+    if (isLoading.value || now === before) return;
+    header.soNomor = "";
+  },
+  { flush: "sync" }
+);
+
 const onDropShipToggle = (value: boolean | null) => {
   if (!value) header.workshopKode = "";
 };
@@ -624,13 +638,12 @@ onMounted(async () => {
           <!-- Jalur Pengiriman -->
           <div class="route-box">
             <v-switch
+              class="switch-field"
               v-model="header.dropShipping"
               label="Drop Shipping ke Workshop"
-              color="red-darken-4"
+              color="primary"
               density="compact"
               hide-details
-              inset
-              class="switch-field"
               @update:model-value="onDropShipToggle"
             />
             <v-select
@@ -659,7 +672,7 @@ onMounted(async () => {
 
           <v-text-field
             v-model="header.soNomor"
-            label="Referensi SO (opsional)"
+            :label="isBordir ? 'Referensi SO Bordir (opsional)' : 'Referensi SO (opsional)'"
             readonly
             prepend-inner-icon="mdi-file-document-outline"
             append-inner-icon="mdi-magnify"
@@ -859,7 +872,7 @@ onMounted(async () => {
 
     <SoSearchModal
       v-if="dialog.soSearch"
-      source="minta-barang"
+      :source="isBordir ? 'surat-jalan-bordir' : 'minta-barang'"
       :cabang="authStore.user?.cabang || ''"
       @close="dialog.soSearch = false"
       @selected="onSoSelected"
@@ -1065,16 +1078,17 @@ onMounted(async () => {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: 6px 10px 10px;
-  border-radius: 8px;
-  border: 1px solid rgba(183, 28, 28, 0.18);
 }
 
+/* Switch mengikuti skala font field lain (11px) */
 .switch-field :deep(.v-label) {
-  font-size: 11px !important;
-  font-weight: 700;
+  font-size: 11px;
+  font-weight: 600;
   opacity: 1;
-  color: rgb(var(--v-theme-on-surface));
+}
+
+.switch-field :deep(.v-selection-control) {
+  min-height: 28px;
 }
 
 /* Kartu Pratinjau Tujuan Barang */

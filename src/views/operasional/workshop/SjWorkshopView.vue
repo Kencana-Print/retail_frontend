@@ -31,6 +31,8 @@ interface SjWorkshopHeader {
   Usr: string;
   Closing: "Y" | "N";
   NoTerima: string | null;
+  Rute: string | null;
+  NoManifest: string | null;
   [key: string]: unknown;
 }
 
@@ -83,6 +85,8 @@ const masterHeaders = ref<DataTableHeader[]>([
   { title: "Tujuan Store", key: "Nama_Store", width: 250 },
   { title: "Keterangan", key: "Keterangan", width: 350 },
   { title: "No. Terima SJ", key: "NoTerima", width: 160 },
+  { title: "Rute", key: "Rute", width: 130 },
+  { title: "No. Manifest", key: "NoManifest", width: 170 },
   { title: "User", key: "Usr", width: 120 },
   { title: "Closing", key: "Closing", width: 100, align: "center" },
 ]);
@@ -178,28 +182,12 @@ const handleEdit = () => {
   if (!selectedRow.value) return;
   if (selectedRow.value.Closing === "Y")
     return toast.warning("Sudah Closing Stok Opname. Tidak bisa diubah.");
-  router.push({ name: "SjWorkshopEdit", params: { nomor: selectedRow.value.Nomor } });
-};
-
-const showDeleteConfirmation = () => {
-  if (!selectedRow.value) return;
-  confirmAction.value = executeDelete;
-  confirmText.value = `Yakin ingin hapus Surat Jalan Workshop nomor ${selectedRow.value.Nomor}?`;
-  dialog.confirm = true;
-};
-
-const executeDelete = async () => {
-  if (!selectedRow.value) return;
-  try {
-    const response = await api.delete(
-      `/operasional/workshop/sj-workshop/${selectedRow.value.Nomor}`
+  if (selectedRow.value.NoTerima) return toast.warning("Sudah diterima store. Tidak bisa diubah.");
+  if (selectedRow.value.NoManifest)
+    return toast.warning(
+      `Sudah masuk Manifest ${selectedRow.value.NoManifest}. Keluarkan dari manifest dulu.`
     );
-    toast.success(response.data.message);
-    fetchMasterData();
-  } catch (error: unknown) {
-    const err = error as AxiosError<{ message?: string }>;
-    toast.error(err.response?.data?.message || "Gagal menghapus data.");
-  }
+  router.push({ name: "SjWorkshopEdit", params: { nomor: selectedRow.value.Nomor } });
 };
 
 const printData = () => {
@@ -293,15 +281,6 @@ watch(
         prepend-icon="mdi-pencil"
         @click="handleEdit"
         >Ubah</v-btn
-      >
-      <v-btn
-        v-if="authStore.can(MENU_ID, 'delete')"
-        size="small"
-        color="error"
-        :disabled="!isSingleSelected"
-        prepend-icon="mdi-delete"
-        @click="showDeleteConfirmation"
-        >Hapus</v-btn
       >
       <v-btn
         v-if="authStore.can(MENU_ID, 'view')"
@@ -435,6 +414,9 @@ watch(
                 <v-chip size="x-small" :color="item.Closing === 'Y' ? 'success' : 'grey'">
                   {{ item.Closing === "Y" ? "YA" : "TDK" }}
                 </v-chip>
+              </template>
+              <template v-else-if="header.key === 'Rute' || header.key === 'NoManifest'">
+                {{ item[header.key] || "-" }}
               </template>
               <template v-else>
                 {{ item[header.key] }}

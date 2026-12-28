@@ -10,6 +10,7 @@ import api from "@/services/api";
 import { format, parseISO } from "date-fns";
 import PageLayout from "@/components/PageLayout.vue";
 import StoreSearchModal from "@/components/lookup/StoreSearchModal.vue";
+import MutasiMintaStoreSearchModal from "@/components/lookup/MutasiMintaStoreSearchModal.vue";
 import ProductSidePanel from "@/components/panel/ProductSidePanel.vue";
 import type { ProductPanelSelection } from "@/components/panel/ProductSidePanel.vue";
 import AuthWaitingDialog from "@/components/AuthWaitingDialog.vue";
@@ -23,6 +24,7 @@ interface Header {
   storeTujuanKode: string;
   storeTujuanNama: string;
   keterangan: string;
+  msmNomor: string;
 }
 
 interface Item {
@@ -32,8 +34,37 @@ interface Item {
   ukuran: string;
   stok: number;
   jumlah: number;
+  jumlahMinta?: number;
   barcode: string;
   harga?: number;
+}
+
+interface MsmInfo {
+  storePemintaKode: string;
+  dropShipping: boolean;
+  workshopKode: string;
+  soNomor: string;
+}
+
+interface MsmLoadResponse {
+  header: {
+    msmNomor: string;
+    storePemintaKode: string;
+    storeTujuanKode: string;
+    storeTujuanNama: string;
+    dropShipping: boolean;
+    workshopKode: string;
+    soNomor: string;
+    keterangan: string;
+  };
+  items: {
+    kode: string;
+    barcode: string;
+    nama: string;
+    ukuran: string;
+    jumlahMinta: number;
+    stok: number;
+  }[];
 }
 
 interface ProductDetail {
@@ -56,9 +87,13 @@ const { startGlobalPolling } = useAuthPolling();
 const MENU_ID = "46";
 
 const isEditMode = computed(() => !!route.params.nomor);
-const pageTitle = computed(() =>
-  isEditMode.value ? "Ubah Mutasi Antar Store" : "Buat Mutasi Antar Store"
-);
+// Mode "dari MSM": tujuan, barang, dan batas jumlah dikunci oleh permintaan
+const msmNomorQuery = computed(() => (typeof route.query.msm === "string" ? route.query.msm : ""));
+const fromMsm = computed(() => !isEditMode.value && msmNomorQuery.value !== "");
+const pageTitle = computed(() => {
+  if (fromMsm.value) return "Kirim Barang untuk Permintaan Store";
+  return isEditMode.value ? "Ubah Mutasi Antar Store" : "Buat Mutasi Antar Store";
+});
 const canSave = computed(() => authStore.can(MENU_ID, isEditMode.value ? "edit" : "insert"));
 
 const header = reactive<Header>({
@@ -67,6 +102,14 @@ const header = reactive<Header>({
   storeTujuanKode: "",
   storeTujuanNama: "",
   keterangan: "",
+  msmNomor: "",
+});
+
+const msmInfo = reactive<MsmInfo>({
+  storePemintaKode: "",
+  dropShipping: false,
+  workshopKode: "",
+  soNomor: "",
 });
 
 const items = ref<Item[]>([]);
@@ -75,7 +118,7 @@ const isSaving = ref(false);
 const isWaitingAuth = ref(false);
 const isScanning = ref(false);
 
-const dialog = reactive({ storeSearch: false });
+const dialog = reactive({ storeSearch: false, msmSearch: false });
 const isProductPanelVisible = ref(false);
 const activeRowIndex = ref(0);
 const scannedBarcode = ref("");
@@ -88,16 +131,32 @@ const dialogConfirm = reactive({
   onConfirm: () => {},
 });
 
-const tableHeaders: DataTableHeader[] = [
-  { title: "NO.", key: "no", sortable: false, align: "center", width: "48px" },
-  { title: "KODE BARANG", key: "kode", sortable: false, width: "175px" },
-  { title: "NAMA BARANG", key: "nama", sortable: false, width: "260px" },
-  { title: "SIZE", key: "ukuran", sortable: false, align: "center", width: "68px" },
-  { title: "STOK", key: "stok", sortable: false, align: "end", width: "80px" },
-  { title: "JUMLAH KIRIM", key: "jumlah", sortable: false, align: "end", width: "105px" },
-  { title: "BARCODE", key: "barcode", sortable: false, width: "135px" },
-  { title: "AKSI", key: "actions", sortable: false, align: "center", width: "52px" },
-];
+const tableHeaders = computed<DataTableHeader[]>(() => {
+  const cols: DataTableHeader[] = [
+    { title: "NO.", key: "no", sortable: false, align: "center", width: "48px" },
+    { title: "KODE BARANG", key: "kode", sortable: false, width: "175px" },
+    { title: "NAMA BARANG", key: "nama", sortable: false, width: "260px" },
+    { title: "SIZE", key: "ukuran", sortable: false, align: "center", width: "68px" },
+    { title: "STOK", key: "stok", sortable: false, align: "end", width: "80px" },
+  ];
+  if (fromMsm.value) {
+    cols.push({
+      title: "DIMINTA",
+      key: "jumlahMinta",
+      sortable: false,
+      align: "end",
+      width: "90px",
+    });
+  }
+  cols.push(
+    { title: "JUMLAH KIRIM", key: "jumlah", sortable: false, align: "end", width: "105px" },
+    { title: "BARCODE", key: "barcode", sortable: false, width: "135px" }
+  );
+  if (!fromMsm.value) {
+    cols.push({ title: "AKSI", key: "actions", sortable: false, align: "center", width: "52px" });
+  }
+  return cols;
+});
 
 // --- Computed ---
 const validItems = computed(() => items.value.filter((i) => i.kode && i.kode.trim() !== ""));
@@ -108,6 +167,12 @@ const totalJumlah = computed(() =>
 
 const overStockCount = computed(
   () => validItems.value.filter((item) => Number(item.jumlah || 0) > Number(item.stok || 0)).length
+);
+
+const kurangDariMintaCount = computed(
+  () =>
+    validItems.value.filter((item) => Number(item.jumlah || 0) < Number(item.jumlahMinta ?? 0))
+      .length
 );
 
 // --- Helpers ---
@@ -140,6 +205,11 @@ const getRowTextColor = (item: Item): string => {
 const keBrowse = () => {
   isWaitingAuth.value = false;
   router.push({ name: "MutasiKirim" });
+};
+
+const openStoreSearch = () => {
+  if (fromMsm.value) return;
+  dialog.storeSearch = true;
 };
 
 // --- Methods ---
@@ -175,6 +245,7 @@ const clearStoreTujuan = () => {
 };
 
 const openProductSearch = (index?: number) => {
+  if (fromMsm.value) return;
   if (typeof index === "number") {
     activeRowIndex.value = index;
   } else {
@@ -227,6 +298,12 @@ const onPanelProductsAdded = async (selections: ProductPanelSelection[]) => {
 
 const validateJumlah = (item: Item) => {
   if (!item.kode) return;
+  if (fromMsm.value && item.jumlahMinta !== undefined && (item.jumlah || 0) > item.jumlahMinta) {
+    toast.error(
+      `Jumlah untuk ${item.nama} (${item.ukuran}) melebihi yang diminta (${item.jumlahMinta}).`
+    );
+    item.jumlah = item.jumlahMinta;
+  }
   if ((item.jumlah || 0) > item.stok) {
     toast.error(`Jumlah untuk ${item.nama} (${item.ukuran}) melebihi stok.`);
     item.jumlah = item.stok;
@@ -242,16 +319,28 @@ const save = () => {
   }
   if (!header.storeTujuanKode) return toast.error("Store Tujuan harus diisi.");
 
-  const currentValidItems = items.value.filter((i) => i.kode);
-  if (currentValidItems.length === 0) return toast.error("Detail barang harus diisi.");
+  // Mode MSM: baris dengan jumlah 0 dianggap tidak dikirim
+  const currentValidItems = items.value.filter(
+    (i) => i.kode && (!fromMsm.value || (i.jumlah || 0) > 0)
+  );
+  if (currentValidItems.length === 0)
+    return toast.error(
+      fromMsm.value ? "Isi jumlah kirim minimal untuk satu barang." : "Detail barang harus diisi."
+    );
   if (currentValidItems.some((i) => (i.jumlah || 0) <= 0))
     return toast.error("Jumlah harus diisi lebih dari 0.");
   if (currentValidItems.some((i) => (i.jumlah || 0) > i.stok))
     return toast.error("Ada jumlah yang melebihi stok.");
 
+  const awal = msmInfo.dropShipping ? "Drop shipping ke workshop" : "Kirim mutasi ke";
+  const peringatanParsial =
+    fromMsm.value && items.value.some((i) => i.kode && (i.jumlah || 0) < (i.jumlahMinta ?? 0))
+      ? " Permintaan hanya dipenuhi sebagian dan sisanya tidak bisa dikirim lagi."
+      : "";
+
   showConfirmation(
     "Konfirmasi Simpan Mutasi",
-    `Kirim mutasi ke ${header.storeTujuanKode} - ${header.storeTujuanNama} sebanyak ${totalJumlah.value} pcs (${currentValidItems.length} SKU)?`,
+    `${awal} ${header.storeTujuanKode} - ${header.storeTujuanNama} sebanyak ${totalJumlah.value} pcs (${currentValidItems.length} SKU)?${peringatanParsial}`,
     executeSave
   );
 };
@@ -290,7 +379,7 @@ const executeSave = async () => {
   isSaving.value = true;
 
   const isNew = !isEditMode.value;
-  const payloadItems = items.value.filter((i) => i.kode);
+  const payloadItems = items.value.filter((i) => i.kode && (!fromMsm.value || (i.jumlah || 0) > 0));
 
   try {
     const response = await api.post("/mutasi-kirim-form/save", {
@@ -334,23 +423,69 @@ const showConfirmation = (title: string, text: string, onConfirm: () => void) =>
   dialogConfirm.show = true;
 };
 
-const resetForm = () => {
+const kosongkanForm = () => {
   Object.assign(header, {
     nomor: "",
     tanggal: format(new Date(), "yyyy-MM-dd"),
     storeTujuanKode: "",
     storeTujuanNama: "",
     keterangan: "",
+    msmNomor: "",
+  });
+  Object.assign(msmInfo, {
+    storePemintaKode: "",
+    dropShipping: false,
+    workshopKode: "",
+    soNomor: "",
   });
   items.value = [];
   addNewRow();
+};
+
+const resetForm = async () => {
+  if (fromMsm.value) {
+    isLoading.value = true;
+    await loadFromMsm();
+    isLoading.value = false;
+    markAsSaved();
+    toast.info("Form dikembalikan sesuai permintaan.");
+    return;
+  }
+  kosongkanForm();
   markAsSaved();
   toast.info("Form telah dibersihkan.");
 };
 
 const closeForm = () => {
   markAsSaved();
-  router.push({ name: "MutasiKirim" });
+  router.push({ name: fromMsm.value ? "MutasiMintaStore" : "MutasiKirim" });
+};
+
+// Pilih / lepas permintaan (MSM): cukup ganti ?msm= di URL, watcher yang memuat datanya
+const terapkanMsm = (nomor: string) => {
+  router.replace({ name: "MutasiKirimCreate", query: nomor ? { msm: nomor } : {} });
+};
+
+const onMsmSelected = (nomor: string) => {
+  dialog.msmSearch = false;
+  if (nomor === header.msmNomor) return;
+  if (validItems.value.length > 0) {
+    showConfirmation(
+      "Ganti dengan Permintaan",
+      "Barang yang sudah diisi akan diganti sesuai isi permintaan. Lanjutkan?",
+      () => terapkanMsm(nomor)
+    );
+    return;
+  }
+  terapkanMsm(nomor);
+};
+
+const lepasMsm = () => {
+  showConfirmation(
+    "Lepas Permintaan",
+    "Barang dari permintaan akan dikosongkan dan form kembali ke mode bebas. Lanjutkan?",
+    () => terapkanMsm("")
+  );
 };
 
 const handleCancel = () => {
@@ -432,6 +567,59 @@ const handleProductKeydown = (e: KeyboardEvent, index: number) => {
   }
 };
 
+const loadFromMsm = async (): Promise<boolean> => {
+  try {
+    const response = await api.get<MsmLoadResponse>(
+      `/mutasi-kirim-form/dari-msm/${encodeURIComponent(msmNomorQuery.value)}`
+    );
+    const { header: h, items: list } = response.data;
+    Object.assign(header, {
+      nomor: "",
+      tanggal: format(new Date(), "yyyy-MM-dd"),
+      storeTujuanKode: h.storeTujuanKode,
+      storeTujuanNama: h.storeTujuanNama,
+      keterangan: `MSM ${h.msmNomor}`,
+      msmNomor: h.msmNomor,
+    });
+    Object.assign(msmInfo, {
+      storePemintaKode: h.storePemintaKode,
+      dropShipping: h.dropShipping,
+      workshopKode: h.workshopKode,
+      soNomor: h.soNomor,
+    });
+    items.value = list.map((item, idx) => ({
+      id: idx + 1,
+      kode: item.kode,
+      nama: item.nama,
+      ukuran: item.ukuran,
+      barcode: item.barcode || "",
+      stok: Number(item.stok || 0),
+      jumlahMinta: Number(item.jumlahMinta || 0),
+      // Default: penuhi sebanyak yang diminta, dibatasi stok yang ada
+      jumlah: Math.min(Number(item.jumlahMinta || 0), Math.max(Number(item.stok || 0), 0)),
+    }));
+    return true;
+  } catch (err: unknown) {
+    const error = err as AxiosError<{ message: string }>;
+    toast.error(error.response?.data?.message || "Gagal memuat permintaan.");
+    await router.replace({ name: "MutasiKirimCreate" });
+    return false;
+  }
+};
+
+// URL ?msm= berubah (pilih/lepas lewat field MSM): muat ulang atau kosongkan form
+watch(msmNomorQuery, async (nomor, lama) => {
+  if (isEditMode.value || nomor === lama) return;
+  isLoading.value = true;
+  if (nomor) {
+    await loadFromMsm();
+  } else {
+    kosongkanForm();
+  }
+  isLoading.value = false;
+  markAsSaved();
+});
+
 // --- WATCHERS (UNSAVED CHANGES) ---
 watch(
   [header, items],
@@ -458,7 +646,9 @@ onMounted(async () => {
   }
 
   const nomor = route.params.nomor as string;
-  if (isEditMode.value && nomor) {
+  if (fromMsm.value) {
+    await loadFromMsm();
+  } else if (isEditMode.value && nomor) {
     try {
       const response = await api.get(`/mutasi-kirim-form/${nomor}`);
       Object.assign(header, response.data.header);
@@ -476,7 +666,7 @@ onMounted(async () => {
       return;
     }
   }
-  addNewRow();
+  if (!fromMsm.value) addNewRow();
   isLoading.value = false;
 });
 </script>
@@ -485,7 +675,7 @@ onMounted(async () => {
   <PageLayout :title="pageTitle" desktop-mode icon="mdi-package-variant-closed">
     <template #header-actions>
       <v-btn
-        v-if="canSave"
+        v-if="canSave && !fromMsm"
         size="small"
         prepend-icon="mdi-magnify"
         class="btn-header-action"
@@ -541,6 +731,14 @@ onMounted(async () => {
                 {{ authStore.user?.cabang }} — {{ authStore.user?.cabangNama }}
               </span>
             </div>
+            <div v-if="fromMsm" class="kv-box">
+              <span class="kv-label">Dasar Permintaan (MSM)</span>
+              <span class="kv-value doc-number">{{ header.msmNomor }}</span>
+            </div>
+            <div v-if="fromMsm" class="kv-box">
+              <span class="kv-label">Diminta Oleh</span>
+              <span class="kv-value">{{ msmInfo.storePemintaKode }}</span>
+            </div>
           </div>
 
           <v-text-field
@@ -554,19 +752,37 @@ onMounted(async () => {
           />
 
           <v-text-field
-            v-model="header.storeTujuanKode"
-            label="Store Tujuan *"
+            v-if="!isEditMode"
+            v-model="header.msmNomor"
+            label="Permintaan Store (MSM)"
             readonly
-            prepend-inner-icon="mdi-store-search-outline"
+            prepend-inner-icon="mdi-clipboard-arrow-down-outline"
             append-inner-icon="mdi-magnify"
-            clearable
+            :clearable="fromMsm"
+            placeholder="Opsional, pilih permintaan store..."
+            density="compact"
+            hide-details
+            variant="outlined"
+            class="form-field"
+            @click="dialog.msmSearch = true"
+            @click:append-inner="dialog.msmSearch = true"
+            @click:clear="lepasMsm"
+          />
+
+          <v-text-field
+            v-model="header.storeTujuanKode"
+            :label="fromMsm ? 'Store Tujuan (dikunci dari permintaan)' : 'Store Tujuan *'"
+            readonly
+            :prepend-inner-icon="fromMsm ? 'mdi-lock-outline' : 'mdi-store-search-outline'"
+            :append-inner-icon="fromMsm ? undefined : 'mdi-magnify'"
+            :clearable="!fromMsm"
             placeholder="Klik untuk pilih store tujuan..."
             density="compact"
             hide-details
             variant="outlined"
             class="form-field"
-            @click="dialog.storeSearch = true"
-            @click:append-inner="dialog.storeSearch = true"
+            @click="openStoreSearch"
+            @click:append-inner="openStoreSearch"
             @click:clear="clearStoreTujuan"
           />
 
@@ -579,6 +795,10 @@ onMounted(async () => {
             </template>
             <div v-else class="target-store-empty">
               Pilih store tujuan melalui kolom di atas sebelum menyimpan mutasi.
+            </div>
+            <div v-if="fromMsm && msmInfo.dropShipping" class="target-store-empty mt-1">
+              Drop shipping: barang langsung ke workshop, tidak singgah di
+              {{ msmInfo.storePemintaKode }}. MWK dibuat otomatis saat disimpan.
             </div>
           </div>
 
@@ -598,7 +818,7 @@ onMounted(async () => {
       <!-- Kolom Kanan: Scanner, Tabel Barang & Bar Total -->
       <div class="right-column">
         <!-- Bar Scan Barcode -->
-        <div class="scanner-wrapper">
+        <div v-if="!fromMsm" class="scanner-wrapper">
           <v-text-field
             ref="barcodeInputRef"
             v-model="scannedBarcode"
@@ -626,9 +846,13 @@ onMounted(async () => {
                 <span class="legend-dot-amber" />
                 {{ overStockCount }} item melebihi stok
               </span>
+              <span v-if="fromMsm && kurangDariMintaCount > 0" class="legend-amber">
+                <span class="legend-dot-amber" />
+                {{ kurangDariMintaCount }} item dikirim kurang dari permintaan
+              </span>
             </div>
 
-            <div class="d-flex align-center ga-2">
+            <div v-if="!fromMsm" class="d-flex align-center ga-2">
               <v-btn
                 size="x-small"
                 prepend-icon="mdi-magnify"
@@ -669,9 +893,10 @@ onMounted(async () => {
                       variant="underlined"
                       density="compact"
                       hide-details
+                      :readonly="fromMsm"
                       placeholder="F1 / Cari..."
                       class="cell-input"
-                      append-inner-icon="mdi-magnify"
+                      :append-inner-icon="fromMsm ? undefined : 'mdi-magnify'"
                       @click:append-inner="openProductSearch(index)"
                       @keydown="handleProductKeydown($event, index)"
                     />
@@ -685,6 +910,10 @@ onMounted(async () => {
 
                   <td class="text-end tabular-num">
                     {{ item.kode ? Number(item.stok || 0).toLocaleString("id-ID") : "" }}
+                  </td>
+
+                  <td v-if="fromMsm" class="text-end tabular-num">
+                    {{ item.kode ? Number(item.jumlahMinta || 0).toLocaleString("id-ID") : "" }}
                   </td>
 
                   <td class="text-end">
@@ -705,7 +934,7 @@ onMounted(async () => {
 
                   <td class="tabular-num">{{ item.barcode }}</td>
 
-                  <td class="text-center">
+                  <td v-if="!fromMsm" class="text-center">
                     <v-btn
                       v-if="item.kode"
                       icon="mdi-delete-outline"
@@ -767,6 +996,12 @@ onMounted(async () => {
       :exclude-branch="authStore.user?.cabang"
       @close="dialog.storeSearch = false"
       @store-selected="onStoreSelected"
+    />
+
+    <MutasiMintaStoreSearchModal
+      v-if="dialog.msmSearch"
+      @close="dialog.msmSearch = false"
+      @msm-selected="onMsmSelected"
     />
 
     <ProductSidePanel
