@@ -315,6 +315,12 @@ const getRowTextColor = (item: Promo) => {
   }
 };
 
+const getRowProps = ({ item }: { item: Promo }) => ({
+  class: selected.value.some((s: Promo) => s.nomor === item.nomor)
+    ? "row-selected"
+    : getRowTextColor(item),
+});
+
 onMounted(fetchData);
 </script>
 
@@ -402,16 +408,11 @@ onMounted(fetchData);
       <div class="table-container">
         <AppDataTable
           v-model="selected"
-          :row-props="({ item }: { item: Promo }) => ({
-            class: selected.some((s: Promo) => s.nomor === item.nomor)
-              ? 'row-selected'
-              : ''
-          })"
+          :row-props="getRowProps"
           :headers="headers"
           :items="filteredList"
           :search="search"
           :loading="loading"
-          :item-class="getRowTextColor"
           item-value="nomor"
           density="compact"
           class="desktop-table"
@@ -500,7 +501,7 @@ onMounted(fetchData);
           </template>
 
           <template v-for="header in headers" :key="header.key" #[`item.${header.key}`]="{ item }">
-            <td :class="['tanggal1', 'tanggal2'].includes(header.key) ? getRowTextColor(item) : ''">
+            <td>
               <template v-if="['tanggal1', 'tanggal2'].includes(header.key)">
                 {{
                   item[header.key] ? format(parseISO(String(item[header.key])), "dd/MM/yyyy") : ""
@@ -687,12 +688,12 @@ onMounted(fetchData);
   color: #ffd54f !important;
 }
 
-/* Status promo */
-.desktop-table :deep(.promo-expired) {
+/* Status promo (satu baris penuh) */
+.desktop-table :deep(tr.promo-expired td) {
   color: #757575 !important;
   font-weight: 500;
 }
-.desktop-table :deep(.promo-belum) {
+.desktop-table :deep(tr.promo-belum td) {
   color: #b26a00 !important;
   font-weight: 500;
 }
