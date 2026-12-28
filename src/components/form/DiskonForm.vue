@@ -98,7 +98,9 @@ const diskonDasarRp = computed(() => {
   return p1 > 0 ? (p1 / 100) * props.subTotal : inputDiskonRp.value;
 });
 
-const mapsRp = computed(() => (5 / 100) * Math.max(0, props.subTotal - diskonDasarRp.value));
+const mapsRp = computed(
+  () => (mapsPersen.value / 100) * Math.max(0, props.subTotal - diskonDasarRp.value)
+);
 
 const totalPotongan = computed(() =>
   Math.round(diskonDasarRp.value + (mapsAktif.value ? mapsRp.value : 0))
