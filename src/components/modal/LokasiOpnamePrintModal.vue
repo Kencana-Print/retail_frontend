@@ -87,7 +87,7 @@ const triggerPrint = () => {
       <v-card-text class="pa-4 bg-grey-lighten-3">
         <div id="label-print-area" class="preview-scroll">
           <div v-for="(loc, index) in items" :key="index" class="label-page">
-            <div class="branch-info">{{ loc.lo_cab }} - {{ loc.cab_nama }}</div>
+                 <div class="branch-info">Store Kaosan</div>
 
             <div class="qr-wrapper">
               <qrcode-vue :value="loc.lo_lokasi" :size="80" level="H" render-as="svg" />
