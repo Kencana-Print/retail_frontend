@@ -79,7 +79,9 @@ const triggerPrint = () => {
   <v-dialog :model-value="true" persistent max-width="450px" @update:model-value="$emit('close')">
     <v-card>
       <v-toolbar color="blue-grey-darken-3" density="compact">
-        <v-toolbar-title class="text-subtitle-1">Pratinjau Label ({{ items.length }})</v-toolbar-title>
+        <v-toolbar-title class="text-subtitle-1"
+          >Pratinjau Label ({{ items.length }})</v-toolbar-title
+        >
         <v-spacer />
         <v-btn icon="mdi-close" @click="$emit('close')" />
       </v-toolbar>
@@ -87,7 +89,7 @@ const triggerPrint = () => {
       <v-card-text class="pa-4 bg-grey-lighten-3">
         <div id="label-print-area" class="preview-scroll">
           <div v-for="(loc, index) in items" :key="index" class="label-page">
-                 <div class="branch-info">Store Kaosan</div>
+            <div class="branch-info">Store Kaosan</div>
 
             <div class="qr-wrapper">
               <qrcode-vue :value="loc.lo_lokasi" :size="80" level="H" render-as="svg" />
